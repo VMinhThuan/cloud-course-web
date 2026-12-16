@@ -622,3 +622,211 @@ Quy tắc bắt buộc khi phân tích:
     model: env.geminiModel,
   };
 }
+
+export interface BatchParseOptions {
+  textChunk: string;
+  mode: 'exact_import' | 'generate_more';
+  requestedCount?: number;
+  topicHint?: string;
+  pageNumbers?: number[];
+  extractedImages?: Array<{ page: number; url: string }>;
+}
+
+function mapGeminiSdkError(error: any): AiImportError {
+  if (error instanceof AiImportError) return error;
+  const rawMsg = String(error?.message || error || '');
+  const safeDetail = rawMsg.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]').slice(0, 350);
+  const status = Number(error?.status || error?.statusCode || error?.error?.code || 0);
+  console.error('[AI_BATCH_ERROR]', { model: env.geminiModel, status, detail: safeDetail });
+
+  if (status === 429 || /quota|rate limit|resource_exhausted|429/i.test(rawMsg)) {
+    return new AiImportError(
+      'Gemini AI đã hết hạn mức (quota) hoặc đang bị giới hạn tốc độ (429). Vui lòng đợi vài giây rồi thử lại batch bị lỗi.',
+      429,
+      'AI_QUOTA_EXCEEDED',
+      safeDetail,
+    );
+  }
+  if (status === 403 || status === 401 || /api key|permission_denied|unauthenticated|403|401/i.test(rawMsg)) {
+    return new AiImportError(
+      'API Key Gemini không hợp lệ hoặc không có quyền truy cập model đã cấu hình.',
+      403,
+      'AI_FORBIDDEN',
+      safeDetail,
+    );
+  }
+  if (status === 404 || /model.*not found|not_found|not supported for generateContent|404/i.test(rawMsg)) {
+    return new AiImportError(
+      `Model "${env.geminiModel}" không khả dụng với API Key hiện tại. Hãy kiểm tra biến GEMINI_MODEL (ví dụ: gemini-2.5-flash).`,
+      400,
+      'AI_MODEL_UNAVAILABLE',
+      safeDetail,
+    );
+  }
+  return new AiImportError(
+    `Lỗi kết nối Gemini AI (${safeDetail || 'AI_UPSTREAM_ERROR'}).`,
+    502,
+    'AI_UPSTREAM_ERROR',
+    safeDetail,
+  );
+}
+
+/**
+ * Parses a single text batch (~10 questions) using Gemini with exponential backoff retry.
+ * Skips verbose explanations when AI_GENERATE_EXPLANATIONS=false for fast, low-token imports.
+ */
+export async function parseTextBatchWithGemini(options: BatchParseOptions) {
+  if (!env.aiQuizEnabled) {
+    throw new AiImportError('Tính năng AI Quiz đang tạm tắt.', 503, 'AI_DISABLED');
+  }
+  if (!env.geminiApiKey) {
+    throw new AiImportError('Chưa cấu hình GEMINI_API_KEY trên máy chủ.', 503, 'AI_NOT_CONFIGURED');
+  }
+
+  const startedAt = Date.now();
+  const explainRule = env.aiGenerateExplanations
+    ? '- Viết lời giải ngắn gọn bằng tiếng Việt (1-2 câu) vào explanation.'
+    : '- ĐỂ TRỐNG trường explanation (explanation="") để tối ưu tốc độ xử lý.';
+
+  const prompt =
+    options.mode === 'generate_more'
+      ? `Dựa vào đoạn tài liệu Sinh học bên dưới, TẠO THÊM ${options.requestedCount || 5} câu hỏi trắc nghiệm mới.${
+          options.topicHint ? ` Trọng tâm: ${options.topicHint}.` : ''
+        } Đặt answerSource="ai".\n${explainRule}\n\n--- TÀI LIỆU ---\n${options.textChunk}`
+      : `Phân tích đoạn đề thi bên dưới (trang ${(options.pageNumbers || []).join(', ') || '1'}) và trích xuất NGUYÊN VẸN toàn bộ các câu hỏi có trong đoạn này:
+- Giữ nguyên câu hỏi, bảng biểu/ghép cột, công thức/ký hiệu và thứ tự phương án A/B/C/D.
+- Nếu câu hỏi đề cập hình ảnh/thiết bị minh họa trên trang, đặt hasImage=true và điền đúng sourcePage (số trang trong thẻ [[PAGE:N]]).
+- Suy luận đáp án đúng hợp lý nhất (answerSource="ai", trừ khi có bảng đáp án ghi answerSource="document").
+${explainRule}
+
+--- ĐOẠN ĐỀ THI ---
+${options.textChunk}`;
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+
+  // If this batch touches a page with an extracted image, attach the small image from Cloudinary so Gemini can see it
+  const relevantImages = (options.extractedImages || []).filter(
+    (img) => !options.pageNumbers?.length || options.pageNumbers.includes(img.page),
+  );
+  for (const img of relevantImages.slice(0, 2)) {
+    if (img.url) {
+      try {
+        const res = await fetch(img.url);
+        if (res.ok) {
+          const arrBuf = await res.arrayBuffer();
+          parts.unshift({
+            inlineData: {
+              data: Buffer.from(arrBuf).toString('base64'),
+              mimeType: res.headers.get('content-type') || 'image/jpeg',
+            },
+          });
+        }
+      } catch {
+        // Ignore image fetch failure; still link imageUrl below
+      }
+    }
+  }
+
+  const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
+  const callOnce = (useThinkingZero: boolean) => {
+    const config: Record<string, unknown> = {
+      systemInstruction: SYSTEM_PROMPT,
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA as any,
+      temperature: options.mode === 'exact_import' ? 0.1 : 0.4,
+      maxOutputTokens: 8192,
+    };
+    if (useThinkingZero) config.thinkingConfig = { thinkingBudget: 0 };
+
+    return Promise.race([
+      ai.models.generateContent({
+        model: env.geminiModel,
+        contents: parts as any,
+        config: config as any,
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new AiImportError('Quá thời gian chờ phản hồi từ Gemini AI.', 504, 'AI_TIMEOUT')), env.aiTimeoutMs),
+      ),
+    ]);
+  };
+
+  let lastError: AiImportError | null = null;
+  let response: any = null;
+
+  for (let attempt = 0; attempt <= env.aiMaxRetries; attempt += 1) {
+    try {
+      try {
+        response = await callOnce(true);
+      } catch (firstErr: any) {
+        if (/thinking/i.test(String(firstErr?.message || ''))) {
+          response = await callOnce(false);
+        } else {
+          throw firstErr;
+        }
+      }
+      lastError = null;
+      break;
+    } catch (err: any) {
+      lastError = mapGeminiSdkError(err);
+      const nonRetryable = ['AI_FORBIDDEN', 'AI_MODEL_UNAVAILABLE', 'AI_NOT_CONFIGURED', 'AI_DISABLED'].includes(
+        lastError.code,
+      );
+      if (nonRetryable || attempt >= env.aiMaxRetries) break;
+      const backoffMs = 1000 * 2 ** attempt;
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+    }
+  }
+
+  if (lastError || !response) {
+    throw lastError || new AiImportError('Không thể phân tích batch câu hỏi.', 502, 'AI_UPSTREAM_ERROR');
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = extractJsonFromAiText(response.text || '');
+  } catch {
+    throw new AiImportError('AI trả về JSON không hợp lệ cho batch này.', 502, 'AI_INVALID_JSON');
+  }
+
+  const validated = aiQuizResponseSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    throw new AiImportError('Cấu trúc JSON trả về không khớp schema.', 502, 'AI_SCHEMA_MISMATCH');
+  }
+
+  const rawQuestions = validated.data.questions;
+  const questions = normalizeAndValidateQuestions(rawQuestions);
+
+  // Link extracted Cloudinary images to matching questions on that page
+  if (relevantImages.length > 0) {
+    const pageMap = new Map<number, string[]>();
+    for (const img of relevantImages) {
+      if (!img.url) continue;
+      const list = pageMap.get(img.page) || [];
+      list.push(img.url);
+      pageMap.set(img.page, list);
+    }
+    for (let i = 0; i < questions.length; i += 1) {
+      const q = questions[i];
+      const hasImg = Boolean(rawQuestions[i]?.hasImage) || /bên dưới|hình\s*(vẽ|ảnh|minh họa)?|sơ đồ|thiết bị/i.test(q.content);
+      const targetPage = q.sourcePage || (options.pageNumbers?.length === 1 ? options.pageNumbers[0] : null);
+      if (hasImg && targetPage && pageMap.has(targetPage)) {
+        q.imageUrls = Array.from(new Set([...q.imageUrls, ...(pageMap.get(targetPage) || [])]));
+      } else if (hasImg && pageMap.size === 1 && relevantImages.length === 1) {
+        q.imageUrls = Array.from(new Set([...q.imageUrls, relevantImages[0].url]));
+      }
+    }
+  }
+
+  const usage = response.usageMetadata || {};
+  return {
+    title: validated.data.title,
+    questions,
+    warnings: validated.data.warnings || [],
+    usage: {
+      promptTokens: usage.promptTokenCount || 0,
+      candidatesTokens: usage.candidatesTokenCount || 0,
+      totalTokens: usage.totalTokenCount || 0,
+      durationMs: Date.now() - startedAt,
+    },
+  };
+}

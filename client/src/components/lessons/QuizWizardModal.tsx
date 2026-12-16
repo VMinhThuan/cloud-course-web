@@ -9,11 +9,11 @@ import {
   GripVertical,
   Loader2,
   Plus,
+  RotateCw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { PDFDocument } from 'pdf-lib';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api, primeCsrf } from '../../services/api';
@@ -61,6 +61,40 @@ function extractApiError(error: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+interface ImportBatchSummary {
+  index: number;
+  startOrder: number;
+  endOrder: number;
+  pageNumbers: number[];
+  status: 'pending' | 'processing' | 'done' | 'failed';
+  retries: number;
+  error: string;
+  durationMs: number;
+  totalTokens: number;
+  questionCount: number;
+}
+
+interface ImportJobState {
+  jobId: string;
+  title: string;
+  description: string;
+  status: 'pending' | 'processing' | 'completed' | 'partial_failed' | 'failed';
+  stage: string;
+  totalBatches: number;
+  completedBatches: number;
+  failedBatches: number;
+  estimatedQuestions: number;
+  processedQuestions: number;
+  extractedImagesCount: number;
+  uploadedImagesCount: number;
+  batches: ImportBatchSummary[];
+  questions: QuizQuestion[];
+  warnings: string[];
+  duplicateWarning: string | null;
+  usage: { promptTokens: number; candidatesTokens: number; totalTokens: number; totalDurationMs: number };
+  sourceFile?: Assignment['sourceFile'];
 }
 
 function createEmptyQuestion(order: number, type: QuestionType = 'SINGLE_CHOICE'): QuizQuestion {
@@ -135,6 +169,8 @@ export function QuizWizardModal({
   const [analysisStage, setAnalysisStage] = useState(0);
   const [analysisLabel, setAnalysisLabel] = useState('');
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [importJob, setImportJob] = useState<ImportJobState | null>(null);
+  const [resumableJobId, setResumableJobId] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>(editingAssignment?.sourceFile?.warnings || []);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [sourceFileMeta, setSourceFileMeta] = useState<Assignment['sourceFile']>(
@@ -183,7 +219,18 @@ export function QuizWizardModal({
       .get('/ai-quiz/status')
       .then(({ data }) => setAiStatus(data.data as AiStatus))
       .catch(() => undefined);
-  }, []);
+    const savedJobId = window.localStorage.getItem(`ai-import-job:${lessonId}`);
+    if (savedJobId && !isEditing) {
+      void api
+        .get(`/import-jobs/${savedJobId}`)
+        .then(({ data }) => {
+          const job = data.data as ImportJobState;
+          if (job && job.status !== 'completed') setResumableJobId(job.jobId);
+          else window.localStorage.removeItem(`ai-import-job:${lessonId}`);
+        })
+        .catch(() => window.localStorage.removeItem(`ai-import-job:${lessonId}`));
+    }
+  }, [lessonId, isEditing]);
 
   const summaryStats = useMemo(() => {
     const total = questions.length;
@@ -209,6 +256,60 @@ export function QuizWizardModal({
     setAnalysisError(null);
   };
 
+  const applyCompletedJob = (job: ImportJobState) => {
+    setTitle(job.title || selectedFile?.name.replace(/\.[^.]+$/, '') || 'Bài tập Sinh học');
+    setDescription(job.description || '');
+    setQuestions(job.questions || []);
+    setWarnings(job.warnings || []);
+    setDuplicateWarning(job.duplicateWarning || null);
+    setSourceFileMeta(job.sourceFile);
+    setTeacherConfirmed(false);
+    if (job.status === 'completed') {
+      window.localStorage.removeItem(`ai-import-job:${lessonId}`);
+      setResumableJobId(null);
+    }
+  };
+
+  const runJobBatches = async (initialJob: ImportJobState, onlyFailed = false) => {
+    let currentJob = initialJob;
+    setImportJob(currentJob);
+    setAnalysisError(null);
+    setAnalysisStage(2);
+
+    while (true) {
+      const nextBatch = onlyFailed
+        ? currentJob.batches.find((b) => b.status === 'failed')
+        : currentJob.batches.find((b) => b.status === 'pending');
+
+      if (!nextBatch) break;
+
+      setAnalysisLabel(
+        `Đang xử lý câu ${nextBatch.startOrder}–${nextBatch.endOrder} (batch ${nextBatch.index + 1}/${currentJob.totalBatches})…`,
+      );
+      setAnalysisStage(3);
+
+      const { data } = await api.post(`/import-jobs/${currentJob.jobId}/process-next`, {
+        batchIndex: nextBatch.index,
+      });
+      currentJob = data.data as ImportJobState;
+      setImportJob(currentJob);
+      applyCompletedJob(currentJob);
+
+      if (data.batchError && onlyFailed) break;
+    }
+
+    setAnalysisStage(5);
+    if (currentJob.status === 'completed') {
+      setAnalysisLabel('Hoàn tất!');
+      setStep(3);
+      toast.success(`Đã nhận diện ${currentJob.questions.length} câu hỏi từ đề.`);
+    } else if (currentJob.failedBatches > 0) {
+      setAnalysisError(
+        `Có ${currentJob.failedBatches} batch gặp lỗi. Đã giữ nguyên ${currentJob.questions.length} câu hỏi xử lý thành công.`,
+      );
+    }
+  };
+
   const runAiImport = async () => {
     if (!selectedFile) {
       toast.error('Vui lòng chọn file đề cần phân tích.');
@@ -217,100 +318,55 @@ export function QuizWizardModal({
     setStep(2);
     setAnalysisError(null);
     setAnalysisStage(1);
-    setAnalysisLabel('Đang chuẩn bị tài liệu…');
-
-    const stageTimer = window.setInterval(() => {
-      setAnalysisStage((prev) => (prev < 3 ? prev + 1 : prev));
-    }, 1800);
+    setAnalysisLabel('Đang đọc tài liệu & trích xuất văn bản/hình ảnh…');
 
     try {
       await primeCsrf();
-      const isPdf = selectedFile.name.toLowerCase().endsWith('.pdf') || selectedFile.type === 'application/pdf';
-      const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-      let chunks: Array<{ file: File; pageOffset: number; label: string }> = [
-        { file: selectedFile, pageOffset: 0, label: 'Đang phân tích toàn bộ tài liệu…' },
-      ];
-
-      if (isPdf) {
-        try {
-          const pdfBytes = await selectedFile.arrayBuffer();
-          const srcDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-          const totalPages = srcDoc.getPageCount();
-          if (totalPages > 2) {
-            chunks = [];
-            const chunkSize = 2;
-            for (let start = 0; start < totalPages; start += chunkSize) {
-              const end = Math.min(start + chunkSize, totalPages);
-              const subDoc = await PDFDocument.create();
-              const indices = Array.from({ length: end - start }, (_, idx) => start + idx);
-              const copied = await subDoc.copyPages(srcDoc, indices);
-              copied.forEach((page) => subDoc.addPage(page));
-              const subBytes = await subDoc.save();
-              const subBlob = new Blob([new Uint8Array(subBytes)], { type: 'application/pdf' });
-              const subFile = new File([subBlob], selectedFile.name, { type: 'application/pdf' });
-              chunks.push({
-                file: subFile,
-                pageOffset: start,
-                label: `Đang phân tích trang ${start + 1}–${end} / ${totalPages}…`,
-              });
-            }
-          }
-        } catch {
-          // If client-side PDF splitting fails, fallback to single upload
-        }
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+      formData.append('mode', importMode);
+      if (importMode === 'generate_more') {
+        formData.append('requestedCount', String(requestedCount));
+        if (topicHint.trim()) formData.append('topicHint', topicHint.trim());
       }
 
-      const mergedQuestions: QuizQuestion[] = [];
-      const mergedWarnings: string[] = [];
-      let mergedTitle = '';
-      let mergedDesc = '';
-      let mergedSourceMeta: Assignment['sourceFile'] | undefined;
-      let dupWarning: string | null = null;
+      const { data } = await api.post(`/lessons/${lessonId}/assignments/import-jobs`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
 
-      for (let i = 0; i < chunks.length; i += 1) {
-        const chunk = chunks[i];
-        setAnalysisLabel(chunk.label);
-        setAnalysisStage(i === 0 ? 1 : 2);
+      const job = data.data as ImportJobState;
+      window.localStorage.setItem(`ai-import-job:${lessonId}`, job.jobId);
+      setImportJob(job);
 
-        const formData = new FormData();
-        formData.append('file', chunk.file);
-        formData.append('mode', importMode);
-        formData.append('batchId', batchId);
-        formData.append('pageOffset', String(chunk.pageOffset));
-        if (importMode === 'generate_more') {
-          const perChunkCount = Math.max(1, Math.ceil(requestedCount / chunks.length));
-          formData.append('requestedCount', String(perChunkCount));
-          if (topicHint.trim()) formData.append('topicHint', topicHint.trim());
-        }
-
-        const { data } = await api.post(`/lessons/${lessonId}/assignments/import`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-        const payload = data.data;
-        if (!mergedTitle && payload.title) mergedTitle = payload.title;
-        if (!mergedDesc && payload.description) mergedDesc = payload.description;
-        if (!mergedSourceMeta && payload.sourceFile) mergedSourceMeta = payload.sourceFile;
-        if (payload.duplicateWarning) dupWarning = payload.duplicateWarning;
-        if (Array.isArray(payload.warnings)) mergedWarnings.push(...payload.warnings);
-        if (Array.isArray(payload.questions)) mergedQuestions.push(...(payload.questions as QuizQuestion[]));
+      if (job.status === 'completed') {
+        applyCompletedJob(job);
+        setAnalysisStage(5);
+        setStep(3);
+        toast.success(`Đã nhận diện ${job.questions.length} câu hỏi.`);
+        return;
       }
 
-      setAnalysisStage(3);
-      const reindexed = mergedQuestions.map((q, idx) => ({ ...q, order: idx + 1 }));
-      setTitle(mergedTitle || selectedFile.name.replace(/\.[^.]+$/, ''));
-      setDescription(mergedDesc);
-      setQuestions(reindexed);
-      setWarnings(Array.from(new Set(mergedWarnings)));
-      setDuplicateWarning(dupWarning);
-      setSourceFileMeta(mergedSourceMeta);
-      setTeacherConfirmed(false);
-      setStep(3);
-      toast.success(`Đã nhận diện ${reindexed.length} câu hỏi từ đề.`);
+      await runJobBatches(job, false);
     } catch (error) {
       setAnalysisError(extractApiError(error, 'Không thể phân tích đề bằng AI.'));
-    } finally {
-      window.clearInterval(stageTimer);
+    }
+  };
+
+  const resumeSavedJob = async () => {
+    if (!resumableJobId) return;
+    setStep(2);
+    setAnalysisError(null);
+    setAnalysisStage(2);
+    setAnalysisLabel('Đang khôi phục phiên import từ máy chủ…');
+    try {
+      await primeCsrf();
+      const { data } = await api.get(`/import-jobs/${resumableJobId}`);
+      const job = data.data as ImportJobState;
+      setImportJob(job);
+      applyCompletedJob(job);
+      await runJobBatches(job, false);
+    } catch (error) {
+      setAnalysisError(extractApiError(error, 'Không thể khôi phục phiên import.'));
     }
   };
 
@@ -457,6 +513,18 @@ export function QuizWizardModal({
         <div className="quiz-wizard-body">
           {step === 1 && (
             <div className="wizard-panel">
+              {resumableJobId && (
+                <div className="wizard-alert is-warning">
+                  <RotateCw size={18} />
+                  <div>
+                    <strong>Có một phiên import đang xử lý dở</strong>
+                    <p>Cô có thể tiếp tục phần còn lại mà không cần import lại từ đầu.</p>
+                  </div>
+                  <button type="button" className="primary-btn" onClick={() => void resumeSavedJob()}>
+                    Tiếp tục phiên trước
+                  </button>
+                </div>
+              )}
               {aiStatus && (!aiStatus.enabled || !aiStatus.configured || aiStatus.remainingToday === 0) && (
                 <div className="wizard-alert is-warning">
                   <AlertTriangle size={18} />
@@ -584,27 +652,43 @@ export function QuizWizardModal({
                 <>
                   <Loader2 size={34} className="spin" />
                   <h3>{analysisLabel || 'Gemini AI đang phân tích đề thi…'}</h3>
+                  {importJob && (
+                    <p style={{ margin: '4px 0', color: 'var(--primary)', fontWeight: 700, fontSize: 13 }}>
+                      Đã xử lý {importJob.processedQuestions}/{importJob.estimatedQuestions || '?'} câu (
+                      {importJob.completedBatches}/{importJob.totalBatches} batch)
+                    </p>
+                  )}
                   <ul className="processing-stages">
-                    <li className={analysisStage >= 1 ? 'is-done' : ''}>
-                      1. Kiểm tra định dạng, chữ ký file và băm SHA-256
-                    </li>
-                    <li className={analysisStage >= 2 ? 'is-done' : ''}>
-                      2. Trích xuất câu hỏi, phương án, bảng đáp án và tạo lời giải tiếng Việt
-                    </li>
-                    <li className={analysisStage >= 3 ? 'is-done' : ''}>
-                      3. Kiểm tra toàn vẹn cấu trúc JSON và đánh dấu câu cần rà soát
-                    </li>
+                    <li className={analysisStage >= 1 ? 'is-done' : ''}>1. Đang đọc tài liệu & tách batch</li>
+                    <li className={analysisStage >= 2 ? 'is-done' : ''}>2. Đang nhận diện câu hỏi</li>
+                    <li className={analysisStage >= 3 ? 'is-done' : ''}>3. Đang phân tích đáp án</li>
+                    <li className={analysisStage >= 4 ? 'is-done' : ''}>4. Đang kiểm tra dữ liệu</li>
+                    <li className={analysisStage >= 5 ? 'is-done' : ''}>5. Hoàn tất</li>
                   </ul>
                 </>
               ) : (
                 <div className="wizard-alert is-error">
                   <AlertTriangle size={24} />
                   <div>
-                    <strong>Phân tích AI không thành công</strong>
+                    <strong>Phân tích AI chưa hoàn tất</strong>
                     <p>{analysisError}</p>
                   </div>
                   <div className="wizard-error-actions">
-                    <button type="button" className="primary-btn" onClick={() => setStep(1)}>
+                    {importJob && importJob.failedBatches > 0 && (
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={() => void runJobBatches(importJob, true)}
+                      >
+                        <RotateCw size={14} /> Thử lại phần bị lỗi ({importJob.failedBatches} batch)
+                      </button>
+                    )}
+                    {importJob && importJob.questions.length > 0 && (
+                      <button type="button" className="secondary-btn" onClick={() => setStep(3)}>
+                        Tiếp tục với {importJob.questions.length} câu đã xong
+                      </button>
+                    )}
+                    <button type="button" className="secondary-btn" onClick={() => setStep(1)}>
                       Chọn lại file
                     </button>
                     <button

@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { connectMongo } from '../config/mongo.js';
 import { env } from '../config/env.js';
+import { AiImportJob } from '../models/AiImportJob.js';
 import { AiImportLog } from '../models/AiImportLog.js';
 import { Assignment } from '../models/Assignment.js';
 import { AssignmentAttempt } from '../models/AssignmentAttempt.js';
@@ -10,7 +11,15 @@ import { Enrollment } from '../models/Enrollment.js';
 import { Lesson } from '../models/Lesson.js';
 import { User } from '../models/User.js';
 import { logActivity } from '../services/activity.js';
-import { AiImportError, importQuizWithGemini } from '../services/aiQuizImporter.js';
+import {
+  AiImportError,
+  importQuizWithGemini,
+  parseTextBatchWithGemini,
+  validateUploadedExamFile,
+} from '../services/aiQuizImporter.js';
+import { extractImagesFromPdf, uploadExtractedImageToCloudinary } from '../services/pdfImageExtractor.js';
+import { extractPdfPagesText, splitPagesIntoQuestionBatches } from '../services/pdfTextExtractor.js';
+import mammoth from 'mammoth';
 import {
   gradeAttempt,
   sanitizeQuestionsForStudent,
@@ -1018,4 +1027,428 @@ export async function exportAssignmentCsv(req: Request, res: Response) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${safeName}-results.csv"`);
   res.send(csv);
+}
+
+function mergeBatchQuestions(batches: Array<{ status: string; questions?: any[] }>): QuizQuestion[] {
+  const seen = new Set<string>();
+  const merged: QuizQuestion[] = [];
+  for (const b of batches) {
+    if (b.status !== 'done' || !Array.isArray(b.questions)) continue;
+    for (const q of b.questions as QuizQuestion[]) {
+      const sig = `${q.order}::${(q.content || '').trim().toLowerCase().slice(0, 80)}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      merged.push(q);
+    }
+  }
+  return merged.map((q, idx) => ({ ...q, order: idx + 1 }));
+}
+
+function serializeJob(job: any) {
+  return {
+    jobId: String(job._id),
+    lessonId: String(job.lessonId),
+    title: job.title,
+    description: job.description,
+    subject: job.subject,
+    mode: job.mode,
+    status: job.status,
+    stage: job.stage,
+    totalBatches: job.totalBatches,
+    completedBatches: job.completedBatches,
+    failedBatches: job.failedBatches,
+    estimatedQuestions: job.estimatedQuestions,
+    processedQuestions: Array.isArray(job.questions) ? job.questions.length : 0,
+    extractedImagesCount: Array.isArray(job.extractedImages) ? job.extractedImages.length : 0,
+    uploadedImagesCount: Array.isArray(job.extractedImages)
+      ? job.extractedImages.filter((i: any) => Boolean(i.url)).length
+      : 0,
+    batches: (job.batches || []).map((b: any) => ({
+      index: b.index,
+      startOrder: b.startOrder,
+      endOrder: b.endOrder,
+      pageNumbers: b.pageNumbers,
+      status: b.status,
+      retries: b.retries,
+      error: b.error,
+      durationMs: b.durationMs,
+      totalTokens: b.totalTokens,
+      questionCount: Array.isArray(b.questions) ? b.questions.length : 0,
+    })),
+    questions: job.questions || [],
+    warnings: job.warnings || [],
+    duplicateWarning: job.duplicateWarning || null,
+    usage: job.usage || { promptTokens: 0, candidatesTokens: 0, totalTokens: 0, totalDurationMs: 0 },
+    sourceFile: job.sourceFile,
+    modelName: job.modelName,
+  };
+}
+
+export async function createImportJob(req: Request, res: Response) {
+  await connectMongo();
+  const lesson = await authorizeLesson(String(req.params.lessonId), req.user);
+  if (!lesson || req.user?.role !== 'teacher') {
+    return res.status(404).json({ error: 'Không tìm thấy buổi học.' });
+  }
+  if (!env.aiQuizEnabled) {
+    return res.status(503).json({ error: 'Tính năng AI Quiz đang tạm tắt.', code: 'AI_DISABLED' });
+  }
+  if (!env.geminiApiKey) {
+    return res.status(503).json({
+      error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Cô vẫn có thể tạo bài tập thủ công.',
+      code: 'AI_NOT_CONFIGURED',
+    });
+  }
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'Vui lòng chọn file đề.' });
+  if (!checkShortRateLimit(req.user.sub)) {
+    return res.status(429).json({ error: 'Bạn thao tác quá nhanh, vui lòng đợi vài giây.', code: 'RATE_LIMITED' });
+  }
+  const usedToday = await countDailyImports(req.user.sub);
+  if (usedToday >= env.aiDailyImportLimit) {
+    return res.status(429).json({
+      error: `Đã đạt giới hạn ${env.aiDailyImportLimit} lượt import AI hôm nay.`,
+      code: 'DAILY_LIMIT_REACHED',
+    });
+  }
+
+  try {
+    const fileMeta = validateUploadedExamFile(file);
+    const mode = req.body?.mode === 'generate_more' ? 'generate_more' : 'exact_import';
+    const requestedCount = req.body?.requestedCount ? Number(req.body.requestedCount) : 10;
+    const topicHint = typeof req.body?.topicHint === 'string' ? req.body.topicHint.slice(0, 200) : '';
+    const warnings: string[] = [];
+    const extractedImages: Array<{ page: number; url: string; publicId: string; mimeType: string; width: number; height: number }> = [];
+
+    // Image files (JPG/PNG) still use direct multimodal path cleanly in 1 request
+    if (fileMeta.ext === 'jpg' || fileMeta.ext === 'jpeg' || fileMeta.ext === 'png') {
+      const direct = await importQuizWithGemini({
+        file,
+        mode,
+        requestedCount,
+        topicHint,
+        teacherId: req.user.sub,
+      });
+      const job = await AiImportJob.create({
+        teacherId: req.user.sub,
+        lessonId: lesson._id,
+        courseId: lesson.classId,
+        title: direct.title,
+        description: direct.description,
+        subject: direct.subject,
+        mode,
+        requestedCount,
+        topicHint,
+        sourceFile: {
+          filename: file.originalname,
+          mimeType: fileMeta.mimeType,
+          fileSize: file.size,
+          sha256: fileMeta.sha256,
+        },
+        status: 'completed',
+        stage: 'completed',
+        totalBatches: 1,
+        completedBatches: 1,
+        failedBatches: 0,
+        estimatedQuestions: direct.totalQuestions,
+        questions: direct.questions,
+        warnings: direct.warnings,
+        modelName: env.geminiModel,
+        usage: {
+          promptTokens: direct.usage.promptTokens,
+          candidatesTokens: direct.usage.candidatesTokens,
+          totalTokens: direct.usage.totalTokens,
+          totalDurationMs: direct.usage.processingMs,
+        },
+        batches: [
+          {
+            index: 0,
+            startOrder: 1,
+            endOrder: direct.totalQuestions,
+            pageNumbers: [1],
+            status: 'done',
+            durationMs: direct.usage.processingMs,
+            promptTokens: direct.usage.promptTokens,
+            candidatesTokens: direct.usage.candidatesTokens,
+            totalTokens: direct.usage.totalTokens,
+            questions: direct.questions,
+          },
+        ],
+      });
+      await AiImportLog.create({
+        teacherId: req.user.sub,
+        lessonId: lesson._id,
+        batchId: String(job._id),
+        fileHash: fileMeta.sha256,
+        filename: file.originalname,
+        mimeType: fileMeta.mimeType,
+        fileSize: file.size,
+        mode,
+        modelName: env.geminiModel,
+        questionCount: direct.totalQuestions,
+        status: 'success',
+      });
+      return res.status(201).json({ data: serializeJob(job) });
+    }
+
+    let batches: Array<{
+      index: number;
+      startOrder: number;
+      endOrder: number;
+      pageNumbers: number[];
+      textChunk: string;
+      isScanned: boolean;
+    }> = [];
+    let estimatedQuestions = 0;
+    let documentTitle = file.originalname.replace(/\.[^.]+$/, '');
+
+    if (fileMeta.ext === 'pdf') {
+      const [{ pages, hasTextLayer }, rawImages] = await Promise.all([
+        extractPdfPagesText(file.buffer),
+        extractImagesFromPdf(file.buffer).catch(() => []),
+      ]);
+
+      for (const img of rawImages) {
+        const uploaded = await uploadExtractedImageToCloudinary(img, req.user.sub).catch(() => null);
+        extractedImages.push({
+          page: img.page,
+          url: uploaded?.url || '',
+          publicId: uploaded?.publicId || '',
+          mimeType: img.mimeType,
+          width: img.width,
+          height: img.height,
+        });
+      }
+      if (rawImages.length > 0 && extractedImages.every((i) => !i.url)) {
+        warnings.push(
+          `Đã trích xuất ${rawImages.length} ảnh từ PDF nhưng chưa upload lên Cloudinary (kiểm tra cấu hình Cloudinary).`,
+        );
+      }
+
+      if (!hasTextLayer) {
+        // Pure scanned PDF fallback: run single multimodal import
+        const direct = await importQuizWithGemini({
+          file,
+          mode,
+          requestedCount,
+          topicHint,
+          teacherId: req.user.sub,
+        });
+        const job = await AiImportJob.create({
+          teacherId: req.user.sub,
+          lessonId: lesson._id,
+          courseId: lesson.classId,
+          title: direct.title,
+          description: direct.description,
+          subject: direct.subject,
+          mode,
+          requestedCount,
+          topicHint,
+          sourceFile: {
+            filename: file.originalname,
+            mimeType: fileMeta.mimeType,
+            fileSize: file.size,
+            sha256: fileMeta.sha256,
+          },
+          status: 'completed',
+          stage: 'completed',
+          totalBatches: 1,
+          completedBatches: 1,
+          failedBatches: 0,
+          estimatedQuestions: direct.totalQuestions,
+          extractedImages,
+          questions: direct.questions,
+          warnings: Array.from(new Set([...warnings, ...direct.warnings])),
+          modelName: env.geminiModel,
+          usage: {
+            promptTokens: direct.usage.promptTokens,
+            candidatesTokens: direct.usage.candidatesTokens,
+            totalTokens: direct.usage.totalTokens,
+            totalDurationMs: direct.usage.processingMs,
+          },
+        });
+        return res.status(201).json({ data: serializeJob(job) });
+      }
+
+      const split = splitPagesIntoQuestionBatches(pages, env.aiBatchSize);
+      batches = split.batches;
+      estimatedQuestions = split.estimatedQuestions;
+      if (split.documentTitle && split.documentTitle !== 'Bài tập Sinh học') {
+        documentTitle = split.documentTitle;
+      }
+    } else if (fileMeta.ext === 'docx') {
+      const htmlResult = await mammoth.convertToHtml({ buffer: file.buffer });
+      const text = htmlResult.value
+        .replace(/<\/tr>/gi, '\n')
+        .replace(/<\/t[dh]>/gi, ' | ')
+        .replace(/<\/p>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (!text) throw new AiImportError('Không đọc được nội dung file DOCX.', 400, 'EMPTY_DOCX');
+      const split = splitPagesIntoQuestionBatches([{ pageNumber: 1, text, isScanned: false }], env.aiBatchSize);
+      batches = split.batches;
+      estimatedQuestions = split.estimatedQuestions;
+      if (split.documentTitle) documentTitle = split.documentTitle;
+    } else {
+      const text = file.buffer.toString('utf8').trim();
+      if (!text) throw new AiImportError('File TXT không có nội dung.', 400, 'EMPTY_TXT');
+      const split = splitPagesIntoQuestionBatches([{ pageNumber: 1, text, isScanned: false }], env.aiBatchSize);
+      batches = split.batches;
+      estimatedQuestions = split.estimatedQuestions;
+      if (split.documentTitle) documentTitle = split.documentTitle;
+    }
+
+    const duplicate = await Assignment.findOne({
+      createdBy: req.user.sub,
+      'sourceFile.sha256': fileMeta.sha256,
+    })
+      .select('title')
+      .lean();
+
+    const job = await AiImportJob.create({
+      teacherId: req.user.sub,
+      lessonId: lesson._id,
+      courseId: lesson.classId,
+      title: documentTitle,
+      mode,
+      requestedCount,
+      topicHint,
+      sourceFile: {
+        filename: file.originalname,
+        mimeType: fileMeta.mimeType,
+        fileSize: file.size,
+        sha256: fileMeta.sha256,
+      },
+      status: 'pending',
+      stage: 'detecting_questions',
+      totalBatches: batches.length,
+      completedBatches: 0,
+      failedBatches: 0,
+      estimatedQuestions,
+      extractedImages,
+      batches: batches.map((b) => ({ ...b, status: 'pending', retries: 0, questions: [] })),
+      questions: [],
+      warnings,
+      duplicateWarning: duplicate ? `File này từng được import trước đó cho bài "${duplicate.title}".` : null,
+      modelName: env.geminiModel,
+    });
+
+    res.status(201).json({ data: serializeJob(job) });
+  } catch (error) {
+    const err = error instanceof AiImportError ? error : new AiImportError('Không thể khởi tạo import AI.', 500);
+    res.status(err.statusCode).json({ error: err.message, code: err.code, ...(err.detail ? { detail: err.detail } : {}) });
+  }
+}
+
+export async function processImportJobBatch(req: Request, res: Response) {
+  await connectMongo();
+  const job = await AiImportJob.findOne({ _id: req.params.jobId, teacherId: req.user!.sub });
+  if (!job) return res.status(404).json({ error: 'Không tìm thấy tiến trình import.' });
+
+  const requestedIndex =
+    req.body?.batchIndex !== undefined ? Number(req.body.batchIndex) : undefined;
+
+  const targetBatch =
+    requestedIndex !== undefined
+      ? job.batches.find((b) => b.index === requestedIndex)
+      : job.batches.find((b) => b.status === 'pending') || job.batches.find((b) => b.status === 'failed');
+
+  if (!targetBatch) {
+    return res.json({ data: serializeJob(job) });
+  }
+
+  targetBatch.status = 'processing';
+  job.status = 'processing';
+  job.stage = 'analyzing_answers';
+  await job.save();
+
+  try {
+    const perBatchCount = Math.max(1, Math.ceil((job.requestedCount || 10) / Math.max(1, job.totalBatches)));
+    const parsed = await parseTextBatchWithGemini({
+      textChunk: targetBatch.textChunk,
+      mode: job.mode as 'exact_import' | 'generate_more',
+      requestedCount: perBatchCount,
+      topicHint: job.topicHint || '',
+      pageNumbers: targetBatch.pageNumbers,
+      extractedImages: (job.extractedImages || [])
+        .filter((img) => Boolean(img.url))
+        .map((img) => ({ page: img.page, url: img.url })),
+    });
+
+    targetBatch.status = 'done';
+    targetBatch.error = '';
+    targetBatch.questions = parsed.questions;
+    targetBatch.durationMs = parsed.usage.durationMs;
+    targetBatch.promptTokens = parsed.usage.promptTokens;
+    targetBatch.candidatesTokens = parsed.usage.candidatesTokens;
+    targetBatch.totalTokens = parsed.usage.totalTokens;
+
+    if (parsed.warnings.length) {
+      job.warnings = Array.from(new Set([...(job.warnings || []), ...parsed.warnings]));
+    }
+  } catch (error) {
+    const err = error instanceof AiImportError ? error : new AiImportError('Không thể xử lý batch câu hỏi.', 502);
+    targetBatch.status = 'failed';
+    targetBatch.retries = (targetBatch.retries || 0) + 1;
+    targetBatch.error = err.message;
+  }
+
+  job.questions = mergeBatchQuestions(job.batches as any);
+  job.completedBatches = job.batches.filter((b) => b.status === 'done').length;
+  job.failedBatches = job.batches.filter((b) => b.status === 'failed').length;
+  const pendingCount = job.batches.filter((b) => b.status === 'pending').length;
+
+  job.usage = {
+    promptTokens: job.batches.reduce((s, b) => s + (b.promptTokens || 0), 0),
+    candidatesTokens: job.batches.reduce((s, b) => s + (b.candidatesTokens || 0), 0),
+    totalTokens: job.batches.reduce((s, b) => s + (b.totalTokens || 0), 0),
+    totalDurationMs: job.batches.reduce((s, b) => s + (b.durationMs || 0), 0),
+  };
+
+  if (pendingCount === 0 && job.failedBatches === 0) {
+    job.status = 'completed';
+    job.stage = 'completed';
+    await AiImportLog.findOneAndUpdate(
+      { teacherId: req.user!.sub, batchId: String(job._id) },
+      {
+        $setOnInsert: {
+          teacherId: req.user!.sub,
+          lessonId: job.lessonId,
+          batchId: String(job._id),
+          fileHash: job.sourceFile?.sha256 || '',
+          filename: job.sourceFile?.filename || '',
+          mimeType: job.sourceFile?.mimeType || '',
+          fileSize: job.sourceFile?.fileSize || 0,
+          mode: job.mode,
+          modelName: job.modelName,
+          questionCount: job.questions.length,
+          status: 'success',
+        },
+      },
+      { upsert: true },
+    );
+  } else if (pendingCount === 0 && job.failedBatches > 0) {
+    job.status = job.completedBatches > 0 ? 'partial_failed' : 'failed';
+    job.stage = job.completedBatches > 0 ? 'validating_data' : 'failed';
+  } else {
+    job.status = 'processing';
+    job.stage = 'analyzing_answers';
+  }
+
+  await job.save();
+  res.json({
+    data: serializeJob(job),
+    ...(targetBatch.status === 'failed'
+      ? { batchError: { index: targetBatch.index, message: targetBatch.error } }
+      : {}),
+  });
+}
+
+export async function getImportJob(req: Request, res: Response) {
+  await connectMongo();
+  const job = await AiImportJob.findOne({ _id: req.params.jobId, teacherId: req.user!.sub }).lean();
+  if (!job) return res.status(404).json({ error: 'Không tìm thấy tiến trình import.' });
+  res.json({ data: serializeJob(job) });
 }

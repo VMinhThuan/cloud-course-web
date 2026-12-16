@@ -8,7 +8,7 @@ import { createChapter, deleteChapter, getClassProgress, getCourseTimeline, togg
 import { cloudinaryUploadSignature, streamMaterialFile } from '../controllers/cloudinaryController.js';
 import multer from 'multer';
 import { env } from '../config/env.js';
-import { aiImportAssignment, autosaveAttemptAnswers, createAssignment, deleteAssignment, exportAssignmentCsv, getAiQuizStatus, getAssignment, getAssignmentAnalytics, getAttemptDetail, listAssignments, startOrResumeAttempt, submitAttempt, updateAssignment } from '../controllers/assignmentController.js';
+import { aiImportAssignment, autosaveAttemptAnswers, createAssignment, createImportJob, deleteAssignment, exportAssignmentCsv, getAiQuizStatus, getAssignment, getAssignmentAnalytics, getAttemptDetail, getImportJob, listAssignments, processImportJobBatch, startOrResumeAttempt, submitAttempt, updateAssignment } from '../controllers/assignmentController.js';
 const uploadExamFile = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.aiMaxFileSizeMb * 1024 * 1024 } });
 export const router = Router();
 router.get('/health', health);
@@ -43,6 +43,9 @@ router.get('/ai-quiz/status', requireAuth, requireRole('teacher'), getAiQuizStat
 router.get('/lessons/:lessonId/assignments', requireAuth, listAssignments);
 router.post('/lessons/:lessonId/assignments', requireAuth, requireRole('teacher'), csrfGuard, createAssignment);
 router.post('/lessons/:lessonId/assignments/import', requireAuth, requireRole('teacher'), csrfGuard, uploadExamFile.single('file'), aiImportAssignment);
+router.post('/lessons/:lessonId/assignments/import-jobs', requireAuth, requireRole('teacher'), csrfGuard, uploadExamFile.single('file'), createImportJob);
+router.get('/import-jobs/:jobId', requireAuth, requireRole('teacher'), getImportJob);
+router.post('/import-jobs/:jobId/process-next', requireAuth, requireRole('teacher'), csrfGuard, processImportJobBatch);
 router.get('/assignments/:id', requireAuth, getAssignment);
 router.patch('/assignments/:id', requireAuth, requireRole('teacher'), csrfGuard, updateAssignment);
 router.delete('/assignments/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteAssignment);

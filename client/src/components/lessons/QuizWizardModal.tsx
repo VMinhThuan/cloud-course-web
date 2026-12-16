@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { PDFDocument } from 'pdf-lib';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api, primeCsrf } from '../../services/api';
@@ -132,6 +133,7 @@ export function QuizWizardModal({
   const [dragOver, setDragOver] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [analysisStage, setAnalysisStage] = useState(0);
+  const [analysisLabel, setAnalysisLabel] = useState('');
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>(editingAssignment?.sourceFile?.warnings || []);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
@@ -215,6 +217,7 @@ export function QuizWizardModal({
     setStep(2);
     setAnalysisError(null);
     setAnalysisStage(1);
+    setAnalysisLabel('Đang chuẩn bị tài liệu…');
 
     const stageTimer = window.setInterval(() => {
       setAnalysisStage((prev) => (prev < 3 ? prev + 1 : prev));
@@ -222,28 +225,88 @@ export function QuizWizardModal({
 
     try {
       await primeCsrf();
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-      formData.append('mode', importMode);
-      if (importMode === 'generate_more') {
-        formData.append('requestedCount', String(requestedCount));
-        if (topicHint.trim()) formData.append('topicHint', topicHint.trim());
+      const isPdf = selectedFile.name.toLowerCase().endsWith('.pdf') || selectedFile.type === 'application/pdf';
+      const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      let chunks: Array<{ file: File; pageOffset: number; label: string }> = [
+        { file: selectedFile, pageOffset: 0, label: 'Đang phân tích toàn bộ tài liệu…' },
+      ];
+
+      if (isPdf) {
+        try {
+          const pdfBytes = await selectedFile.arrayBuffer();
+          const srcDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+          const totalPages = srcDoc.getPageCount();
+          if (totalPages > 2) {
+            chunks = [];
+            const chunkSize = 2;
+            for (let start = 0; start < totalPages; start += chunkSize) {
+              const end = Math.min(start + chunkSize, totalPages);
+              const subDoc = await PDFDocument.create();
+              const indices = Array.from({ length: end - start }, (_, idx) => start + idx);
+              const copied = await subDoc.copyPages(srcDoc, indices);
+              copied.forEach((page) => subDoc.addPage(page));
+              const subBytes = await subDoc.save();
+              const subBlob = new Blob([new Uint8Array(subBytes)], { type: 'application/pdf' });
+              const subFile = new File([subBlob], selectedFile.name, { type: 'application/pdf' });
+              chunks.push({
+                file: subFile,
+                pageOffset: start,
+                label: `Đang phân tích trang ${start + 1}–${end} / ${totalPages}…`,
+              });
+            }
+          }
+        } catch {
+          // If client-side PDF splitting fails, fallback to single upload
+        }
       }
 
-      const { data } = await api.post(`/lessons/${lessonId}/assignments/import`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      const mergedQuestions: QuizQuestion[] = [];
+      const mergedWarnings: string[] = [];
+      let mergedTitle = '';
+      let mergedDesc = '';
+      let mergedSourceMeta: Assignment['sourceFile'] | undefined;
+      let dupWarning: string | null = null;
 
-      const payload = data.data;
-      setTitle(payload.title || selectedFile.name.replace(/\.[^.]+$/, ''));
-      setDescription(payload.description || '');
-      setQuestions((payload.questions || []) as QuizQuestion[]);
-      setWarnings(payload.warnings || []);
-      setDuplicateWarning(payload.duplicateWarning || null);
-      setSourceFileMeta(payload.sourceFile);
+      for (let i = 0; i < chunks.length; i += 1) {
+        const chunk = chunks[i];
+        setAnalysisLabel(chunk.label);
+        setAnalysisStage(i === 0 ? 1 : 2);
+
+        const formData = new FormData();
+        formData.append('file', chunk.file);
+        formData.append('mode', importMode);
+        formData.append('batchId', batchId);
+        formData.append('pageOffset', String(chunk.pageOffset));
+        if (importMode === 'generate_more') {
+          const perChunkCount = Math.max(1, Math.ceil(requestedCount / chunks.length));
+          formData.append('requestedCount', String(perChunkCount));
+          if (topicHint.trim()) formData.append('topicHint', topicHint.trim());
+        }
+
+        const { data } = await api.post(`/lessons/${lessonId}/assignments/import`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        const payload = data.data;
+        if (!mergedTitle && payload.title) mergedTitle = payload.title;
+        if (!mergedDesc && payload.description) mergedDesc = payload.description;
+        if (!mergedSourceMeta && payload.sourceFile) mergedSourceMeta = payload.sourceFile;
+        if (payload.duplicateWarning) dupWarning = payload.duplicateWarning;
+        if (Array.isArray(payload.warnings)) mergedWarnings.push(...payload.warnings);
+        if (Array.isArray(payload.questions)) mergedQuestions.push(...(payload.questions as QuizQuestion[]));
+      }
+
+      setAnalysisStage(3);
+      const reindexed = mergedQuestions.map((q, idx) => ({ ...q, order: idx + 1 }));
+      setTitle(mergedTitle || selectedFile.name.replace(/\.[^.]+$/, ''));
+      setDescription(mergedDesc);
+      setQuestions(reindexed);
+      setWarnings(Array.from(new Set(mergedWarnings)));
+      setDuplicateWarning(dupWarning);
+      setSourceFileMeta(mergedSourceMeta);
       setTeacherConfirmed(false);
       setStep(3);
-      toast.success(`Đã nhận diện ${payload.totalQuestions || 0} câu hỏi từ đề.`);
+      toast.success(`Đã nhận diện ${reindexed.length} câu hỏi từ đề.`);
     } catch (error) {
       setAnalysisError(extractApiError(error, 'Không thể phân tích đề bằng AI.'));
     } finally {
@@ -520,7 +583,7 @@ export function QuizWizardModal({
               {!analysisError ? (
                 <>
                   <Loader2 size={34} className="spin" />
-                  <h3>Gemini AI đang phân tích đề thi…</h3>
+                  <h3>{analysisLabel || 'Gemini AI đang phân tích đề thi…'}</h3>
                   <ul className="processing-stages">
                     <li className={analysisStage >= 1 ? 'is-done' : ''}>
                       1. Kiểm tra định dạng, chữ ký file và băm SHA-256

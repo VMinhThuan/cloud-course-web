@@ -205,13 +205,32 @@ async function finalizeAttempt(attempt: any, mergedAnswers?: StudentAnswerInput[
   return AssignmentAttempt.findById(attempt._id);
 }
 
-export async function getAiQuizStatus(req: Request, res: Response) {
-  await connectMongo();
-  const usedToday = await AiImportLog.countDocuments({
-    teacherId: req.user!.sub,
+async function countDailyImports(teacherId: string): Promise<number> {
+  const logs = await AiImportLog.find({
+    teacherId,
     status: 'success',
     createdAt: { $gte: startOfToday() },
-  });
+  })
+    .select('batchId')
+    .lean();
+  const seenBatches = new Set<string>();
+  let total = 0;
+  for (const log of logs) {
+    if (log.batchId) {
+      if (!seenBatches.has(log.batchId)) {
+        seenBatches.add(log.batchId);
+        total += 1;
+      }
+    } else {
+      total += 1;
+    }
+  }
+  return total;
+}
+
+export async function getAiQuizStatus(req: Request, res: Response) {
+  await connectMongo();
+  const usedToday = await countDailyImports(req.user!.sub);
   res.json({
     data: {
       enabled: env.aiQuizEnabled,
@@ -245,12 +264,14 @@ export async function aiImportAssignment(req: Request, res: Response) {
     });
   }
 
-  const usedToday = await AiImportLog.countDocuments({
-    teacherId: req.user.sub,
-    status: 'success',
-    createdAt: { $gte: startOfToday() },
-  });
-  if (usedToday >= env.aiDailyImportLimit) {
+  const batchId = typeof req.body?.batchId === 'string' ? req.body.batchId.slice(0, 64) : '';
+  const pageOffset = req.body?.pageOffset ? Math.max(0, Number(req.body.pageOffset) || 0) : 0;
+
+  const existingBatch = batchId
+    ? await AiImportLog.exists({ teacherId: req.user.sub, batchId, status: 'success', createdAt: { $gte: startOfToday() } })
+    : null;
+  const usedToday = await countDailyImports(req.user.sub);
+  if (!existingBatch && usedToday >= env.aiDailyImportLimit) {
     return res.status(429).json({
       error: `Đã đạt giới hạn ${env.aiDailyImportLimit} lượt import AI hôm nay. Cô vẫn có thể tạo bài tập thủ công.`,
       code: 'DAILY_LIMIT_REACHED',
@@ -274,11 +295,13 @@ export async function aiImportAssignment(req: Request, res: Response) {
       requestedCount,
       topicHint,
       teacherId: req.user.sub,
+      pageOffset,
     });
 
     await AiImportLog.create({
       teacherId: req.user.sub,
       lessonId: lesson._id,
+      batchId,
       fileHash: result.sourceFile.sha256,
       filename: file.originalname,
       mimeType: result.sourceFile.mimeType,

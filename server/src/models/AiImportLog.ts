@@ -4,6 +4,7 @@ const schema = new Schema(
   {
     teacherId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     lessonId: { type: Schema.Types.ObjectId, ref: 'Lesson', default: null },
+    batchId: { type: String, default: '', index: true },
     fileHash: { type: String, required: true, index: true },
     filename: { type: String, default: '' },
     mimeType: { type: String, default: '' },

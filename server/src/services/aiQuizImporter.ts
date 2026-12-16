@@ -379,6 +379,7 @@ export interface ImportQuizOptions {
   requestedCount?: number;
   topicHint?: string;
   teacherId?: string;
+  pageOffset?: number;
 }
 
 export async function importQuizWithGemini(options: ImportQuizOptions) {
@@ -451,27 +452,45 @@ Quy tắc bắt buộc khi phân tích:
   }
 
   const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
-  const timeoutMs = 90000;
+  const timeoutMs = 55000;
 
-  let rawResponseText = '';
-  let usageMetadata: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } = {};
-  try {
-    const response = await Promise.race([
+  const callGemini = (useThinkingZero: boolean) => {
+    const config: Record<string, unknown> = {
+      systemInstruction: SYSTEM_PROMPT,
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA as any,
+      temperature: options.mode === 'exact_import' ? 0.1 : 0.4,
+      maxOutputTokens: 32768,
+    };
+    if (useThinkingZero) {
+      config.thinkingConfig = { thinkingBudget: 0 };
+    }
+    return Promise.race([
       ai.models.generateContent({
         model: env.geminiModel,
         contents: parts as any,
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_RESPONSE_SCHEMA as any,
-          temperature: options.mode === 'exact_import' ? 0.1 : 0.4,
-          maxOutputTokens: 32768,
-        },
+        config: config as any,
       }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new AiImportError('Quá thời gian chờ phản hồi từ Gemini AI.', 504, 'AI_TIMEOUT')), timeoutMs),
       ),
     ]);
+  };
+
+  let rawResponseText = '';
+  let usageMetadata: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } = {};
+  try {
+    let response;
+    try {
+      response = await callGemini(true);
+    } catch (firstErr: any) {
+      const msg = String(firstErr?.message || '');
+      if (Number(firstErr?.status || 0) === 400 && /thinking/i.test(msg)) {
+        response = await callGemini(false);
+      } else {
+        throw firstErr;
+      }
+    }
     rawResponseText = response.text || '';
     usageMetadata = response.usageMetadata || {};
   } catch (error: any) {
@@ -527,20 +546,25 @@ Quy tắc bắt buộc khi phân tích:
   }
 
   const rawQuestions = validated.data.questions;
-  const questions = normalizeAndValidateQuestions(rawQuestions);
+  const pageOffset = Math.max(0, Number(options.pageOffset || 0));
+  const questions = normalizeAndValidateQuestions(rawQuestions).map((q) => ({
+    ...q,
+    sourcePage: q.sourcePage ? q.sourcePage + pageOffset : pageOffset > 0 ? pageOffset + 1 : q.sourcePage,
+  }));
 
   // Upload extracted PDF images to Cloudinary and link them to matching questions by sourcePage
   let uploadedImagesCount = 0;
   if (extractedImages.length > 0) {
     const pageToUrls = new Map<number, string[]>();
     for (const img of extractedImages) {
+      const actualPage = img.page + pageOffset;
       if (options.teacherId) {
-        const uploaded = await uploadExtractedImageToCloudinary(img, options.teacherId).catch(() => null);
+        const uploaded = await uploadExtractedImageToCloudinary({ ...img, page: actualPage }, options.teacherId).catch(() => null);
         if (uploaded?.url) {
           uploadedImagesCount += 1;
-          const list = pageToUrls.get(img.page) || [];
+          const list = pageToUrls.get(actualPage) || [];
           list.push(uploaded.url);
-          pageToUrls.set(img.page, list);
+          pageToUrls.set(actualPage, list);
         }
       }
     }

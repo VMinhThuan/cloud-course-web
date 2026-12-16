@@ -1,5 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-
 export interface PdfPageText {
   pageNumber: number;
   text: string;
@@ -78,6 +76,7 @@ export async function extractPdfPagesText(pdfBuffer: Buffer): Promise<{
   pages: PdfPageText[];
   hasTextLayer: boolean;
 }> {
+  const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const doc = await pdfjsLib.getDocument({
     data: new Uint8Array(pdfBuffer),
     useWorkerFetch: false,

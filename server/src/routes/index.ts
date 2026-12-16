@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { health } from '../controllers/healthController.js';
 import { changePassword, forgotPassword, login, logout, me, refresh, register, resetPassword, updateProfile } from '../controllers/authController.js';
-import { archiveClass, createClass, createLesson, createStudent, dashboard, deleteLesson, enrollStudent, listClasses, listLessons, listStudents, removeEnrollment, toggleLesson, toggleStudent, updateClass, updateLesson } from '../controllers/mongoResourceController.js';
+import { archiveClass, createClass, createLesson, createMaterial, createStudent, createVideo, dashboard, deleteLesson, deleteMaterial, deleteVideo, enrollStudent, listClasses, listLessons, listMaterials, listStudents, listVideos, openVideo, removeEnrollment, toggleLesson, toggleStudent, updateClass, updateLesson, updateMaterial, updateVideo } from '../controllers/mongoResourceController.js';
 import { csrfGuard, csrfToken, requireAuth, requireRole } from '../middlewares/security.js';
 export const router = Router();
 router.get('/health', health);
@@ -18,5 +18,9 @@ router.get('/dashboard', requireAuth, dashboard);
 router.get('/classes', requireAuth, listClasses); router.post('/classes', requireAuth, requireRole('teacher'), csrfGuard, createClass); router.patch('/classes/:id', requireAuth, requireRole('teacher'), csrfGuard, updateClass); router.delete('/classes/:id', requireAuth, requireRole('teacher'), csrfGuard, archiveClass);
 router.get('/students', requireAuth, requireRole('teacher'), listStudents); router.post('/students', requireAuth, requireRole('teacher'), csrfGuard, createStudent); router.patch('/students/:id/status', requireAuth, requireRole('teacher'), csrfGuard, toggleStudent); router.post('/students/:id/enrollments', requireAuth, requireRole('teacher'), csrfGuard, enrollStudent); router.delete('/students/:id/enrollments', requireAuth, requireRole('teacher'), csrfGuard, removeEnrollment);
 router.get('/lessons', requireAuth, listLessons); router.post('/lessons', requireAuth, requireRole('teacher'), csrfGuard, createLesson); router.patch('/lessons/:id', requireAuth, requireRole('teacher'), csrfGuard, updateLesson); router.delete('/lessons/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteLesson); router.post('/lessons/:id/toggle-hidden', requireAuth, requireRole('teacher'), csrfGuard, toggleLesson);
+router.get('/lessons/:lessonId/videos', requireAuth, listVideos); router.post('/lessons/:lessonId/videos', requireAuth, requireRole('teacher'), csrfGuard, createVideo);
+router.patch('/videos/:id', requireAuth, requireRole('teacher'), csrfGuard, updateVideo); router.delete('/videos/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteVideo); router.post('/videos/:id/open', requireAuth, csrfGuard, openVideo);
+router.get('/lessons/:lessonId/materials', requireAuth, listMaterials); router.post('/lessons/:lessonId/materials', requireAuth, requireRole('teacher'), csrfGuard, createMaterial);
+router.patch('/materials/:id', requireAuth, requireRole('teacher'), csrfGuard, updateMaterial); router.delete('/materials/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteMaterial);
 router.get('/profile', requireAuth, me);
 router.patch('/profile', requireAuth, csrfGuard, updateProfile);

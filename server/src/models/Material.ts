@@ -10,6 +10,7 @@ const schema = new Schema({
   storageProvider: { type: String, enum: ['cloudinary', 'google_drive'], default: 'google_drive', index: true },
   cloudinaryPublicId: { type: String, default: '' },
   resourceType: { type: String, default: 'raw' },
+  pageCount: { type: Number, default: 0 },
   driveFileId: { type: String, default: '' },
   externalUrl: { type: String, default: '' },
   originalFilename: { type: String, default: '' },

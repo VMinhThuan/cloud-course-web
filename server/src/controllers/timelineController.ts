@@ -31,10 +31,11 @@ export async function getCourseTimeline(req: Request, res: Response) {
   if (student) { lessonFilter.status = 'published'; lessonFilter.hidden = false; if (chapters.length) lessonFilter.$or = [{ chapterId: { $in: chapters.map((chapter) => chapter._id) } }, { chapterId: null }, { chapterId: { $exists: false } }]; }
   const lessons = await Lesson.find(lessonFilter).sort({ order: 1, date: 1, createdAt: 1 }).lean();
   const lessonIds = lessons.map((lesson) => lesson._id);
-  const [videoCounts, materialCounts, progressRows] = await Promise.all([
+  const [videoCounts, materialCounts, progressRows, studentCount] = await Promise.all([
     Video.aggregate([{ $match: { lessonId: { $in: lessonIds }, ...(student ? { status: 'visible' } : {}) } }, { $group: { _id: '$lessonId', count: { $sum: 1 } } }]),
     Material.aggregate([{ $match: { lessonId: { $in: lessonIds }, ...(student ? { status: 'visible' } : {}) } }, { $group: { _id: '$lessonId', count: { $sum: 1 } } }]),
     student ? LessonProgress.find({ studentId: req.user!.sub, classroomId: course._id }).lean() : [],
+    Enrollment.countDocuments(activeEnrollment({ classroomId: course._id })),
   ]);
   const progressMap = new Map(progressRows.map((row) => [String(row.lessonId), row]));
   const videoMap = new Map(videoCounts.map((row) => [String(row._id), row.count]));
@@ -44,7 +45,7 @@ export async function getCourseTimeline(req: Request, res: Response) {
   const completed = decorated.filter((lesson) => lesson.progress?.isCompleted).length;
   const groups = chapters.map((chapter) => { const items = decorated.filter((lesson) => String(lesson.chapterId || '') === String(chapter._id)); return { ...chapter, lessons: items, completed: items.filter((lesson) => lesson.progress?.isCompleted).length, total: items.length }; });
   const ungrouped = decorated.filter((lesson) => !lesson.chapterId || !chapters.some((chapter) => String(chapter._id) === String(lesson.chapterId)));
-  res.json({ data: { course, chapters: groups, ungrouped, progress: { completed, total: decorated.length, percentage: decorated.length ? Math.round((completed / decorated.length) * 100) : 0 }, stats: { chapters: chapters.length, lessons: decorated.length, videos: decorated.reduce((sum, lesson) => sum + lesson.videoCount, 0), materials: decorated.reduce((sum, lesson) => sum + lesson.materialCount, 0) } } });
+  res.json({ data: { course, chapters: groups, ungrouped, progress: { completed, total: decorated.length, percentage: decorated.length ? Math.round((completed / decorated.length) * 100) : 0 }, stats: { chapters: chapters.length, lessons: decorated.length, videos: decorated.reduce((sum, lesson) => sum + lesson.videoCount, 0), materials: decorated.reduce((sum, lesson) => sum + lesson.materialCount, 0), students: studentCount } } });
 }
 
 export async function createChapter(req: Request, res: Response) { const input = chapterInput.parse(req.body); await connectMongo(); const course = await Classroom.findOne({ _id: req.params.classId, ownerId: req.user?.sub, archived: false }); if (!course) return res.status(404).json({ error: 'Course not found' }); const data = await Chapter.create({ ...input, classId: course._id, ownerId: req.user!.sub }); res.status(201).json({ data }); }

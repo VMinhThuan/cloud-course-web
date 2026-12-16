@@ -4,7 +4,7 @@ import { changePassword, forgotPassword, login, logout, me, refresh, register, r
 import { archiveClass, createClass, createLesson, createMaterial, createStudent, createVideo, dashboard, deleteLesson, deleteMaterial, deleteVideo, enrollStudent, listClasses, listLessons, listMaterials, listStudents, listVideos, openVideo, removeEnrollment, toggleLesson, toggleStudent, updateClass, updateLesson, updateMaterial, updateVideo } from '../controllers/mongoResourceController.js';
 import { csrfGuard, csrfToken, requireAuth, requireRole } from '../middlewares/security.js';
 import { createChapter, deleteChapter, getCourseTimeline, toggleLessonProgress, updateChapter } from '../controllers/timelineController.js';
-import { cloudinaryUploadSignature } from '../controllers/cloudinaryController.js';
+import { cloudinaryUploadSignature, streamMaterialFile } from '../controllers/cloudinaryController.js';
 export const router = Router();
 router.get('/health', health);
 router.get('/auth/csrf', csrfToken, (_req, res) => res.json({ ok: true }));
@@ -24,6 +24,7 @@ router.get('/lessons/:lessonId/videos', requireAuth, listVideos); router.post('/
 router.patch('/videos/:id', requireAuth, requireRole('teacher'), csrfGuard, updateVideo); router.delete('/videos/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteVideo); router.post('/videos/:id/open', requireAuth, csrfGuard, openVideo);
 router.get('/lessons/:lessonId/materials', requireAuth, listMaterials); router.post('/lessons/:lessonId/materials', requireAuth, requireRole('teacher'), csrfGuard, createMaterial);
 router.patch('/materials/:id', requireAuth, requireRole('teacher'), csrfGuard, updateMaterial); router.delete('/materials/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteMaterial);
+router.get('/materials/:id/file', requireAuth, streamMaterialFile);
 router.get('/profile', requireAuth, me);
 router.patch('/profile', requireAuth, csrfGuard, updateProfile);
 router.get('/classes/:classId/timeline', requireAuth, getCourseTimeline);

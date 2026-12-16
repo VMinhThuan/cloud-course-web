@@ -1,0 +1,2 @@
+import type { ButtonHTMLAttributes, PropsWithChildren } from 'react';
+export function Button({ variant = 'primary', className = '', children, ...props }: PropsWithChildren<ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'danger' }>) { return <button className={`${variant === 'primary' ? 'primary-btn' : variant === 'danger' ? 'danger-btn' : 'secondary-btn'} ${className}`} {...props}>{children}</button>; }

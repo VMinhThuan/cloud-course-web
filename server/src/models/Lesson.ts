@@ -1,0 +1,4 @@
+import { Schema, model } from 'mongoose';
+const schema = new Schema({ classId: { type: Schema.Types.ObjectId, ref: 'Classroom', required: true, index: true }, title: { type: String, required: true, trim: true }, session: { type: String, required: true }, date: { type: String, required: true }, description: { type: String, default: '' }, driveUrl: { type: String, default: '' }, fileId: { type: String, default: '' }, resourceKey: { type: String, default: '' }, status: { type: String, enum: ['draft', 'published'], default: 'draft', index: true }, hidden: { type: Boolean, default: false }, ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true } }, { timestamps: true });
+schema.index({ ownerId: 1, classId: 1, status: 1, date: -1 });
+export const Lesson = model('Lesson', schema);

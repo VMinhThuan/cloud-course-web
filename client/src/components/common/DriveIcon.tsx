@@ -1,0 +1,1 @@
+export function DriveIcon() { return <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill="#27AE60" d="M8.2 3 3 12l3.2 5.5h6.3L17.7 8 14.5 3H8.2Z" /><path fill="#F2C94C" d="M3 12 1.8 14l3.2 5.5h6.3l3.2-5.5H6.2L3 12Z" /><path fill="#2D9CDB" d="M14.5 3 21 14h-6.5l-3.2 5.5h6.4L24 14 17.7 3h-3.2Z" /></svg>; }

@@ -1,0 +1,12 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import { env } from './config/env.js';
+import { router } from './routes/index.js';
+import { errorHandler, notFound } from './middlewares/errorHandler.js';
+export const app = express();
+app.set('trust proxy', 1);
+app.use(helmet()); app.use(cors({ origin: env.clientOrigin, credentials: true })); app.use(cookieParser()); app.use(express.json({ limit: '100kb' }));
+app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'lumiclass-api', timestamp: new Date().toISOString() }));
+app.use('/api', router); app.use(notFound); app.use(errorHandler);

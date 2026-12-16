@@ -1,0 +1,4 @@
+import { brand } from '../../config/brand';
+
+export function BiologyLogo({ iconOnly = false }: { iconOnly?: boolean }) { return <svg className={iconOnly ? 'biology-logo biology-logo-icon' : 'biology-logo'} viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M32 11c-7 8-12 15-12 24a12 12 0 0 0 24 0c0-9-5-16-12-24Z" fill="#287C65"/><path d="M32 18c2 8 2 17 0 29M26 27c4 2 8 2 12 0M25 37c5 2 9 2 14 0" stroke="#DDF5EB" strokeWidth="2.6" strokeLinecap="round"/><path d="M17 52h30M23 48h18" stroke="#203830" strokeWidth="2.8" strokeLinecap="round"/><path d="M14 29c-5 4-6 10-3 14 4-1 7-5 7-10-1-2-2-3-4-4Z" fill="#8DBE9F"/></svg>; }
+export function Brand() { return <a className="brand" href="/teacher/dashboard" aria-label={`${brand.name} trang chủ`}><BiologyLogo /><span>{brand.name}</span></a>; }

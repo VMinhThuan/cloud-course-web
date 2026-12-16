@@ -1337,7 +1337,12 @@ export async function createImportJob(req: Request, res: Response) {
 
     res.status(201).json({ data: serializeJob(job) });
   } catch (error) {
-    const err = error instanceof AiImportError ? error : new AiImportError('Không thể khởi tạo import AI.', 500);
+    console.error('[CREATE_IMPORT_JOB_ERROR]', error);
+    const rawDetail = error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
+    const err =
+      error instanceof AiImportError
+        ? error
+        : new AiImportError(`Không thể khởi tạo import AI (${rawDetail || 'unknown'}).`, 500, 'AI_IMPORT_ERROR', rawDetail);
     res.status(err.statusCode).json({ error: err.message, code: err.code, ...(err.detail ? { detail: err.detail } : {}) });
   }
 }

@@ -76,6 +76,15 @@ export async function extractPdfPagesText(pdfBuffer: Buffer): Promise<{
   pages: PdfPageText[];
   hasTextLayer: boolean;
 }> {
+  if (typeof (globalThis as any).DOMMatrix === 'undefined') {
+    (globalThis as any).DOMMatrix = class DOMMatrix {};
+  }
+  if (typeof (globalThis as any).Path2D === 'undefined') {
+    (globalThis as any).Path2D = class Path2D {};
+  }
+  // @ts-expect-error pdfjs-dist worker module does not ship type declarations
+  const worker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
+  (globalThis as any).pdfjsWorker = worker;
   const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const doc = await pdfjsLib.getDocument({
     data: new Uint8Array(pdfBuffer),

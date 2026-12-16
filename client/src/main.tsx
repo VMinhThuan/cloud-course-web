@@ -7,3 +7,4 @@ import '../../styles.css';
 import './styles/react.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><BrowserRouter><App /></BrowserRouter><Toaster position="bottom-right" richColors /></React.StrictMode>);
+if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => { void navigator.serviceWorker.register('/sw.js'); });

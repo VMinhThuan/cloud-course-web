@@ -3,6 +3,8 @@ import { health } from '../controllers/healthController.js';
 import { changePassword, forgotPassword, login, logout, me, refresh, register, resetPassword, updateProfile } from '../controllers/authController.js';
 import { archiveClass, createClass, createLesson, createMaterial, createStudent, createVideo, dashboard, deleteLesson, deleteMaterial, deleteVideo, enrollStudent, listClasses, listLessons, listMaterials, listStudents, listVideos, openVideo, removeEnrollment, toggleLesson, toggleStudent, updateClass, updateLesson, updateMaterial, updateVideo } from '../controllers/mongoResourceController.js';
 import { csrfGuard, csrfToken, requireAuth, requireRole } from '../middlewares/security.js';
+import { createChapter, deleteChapter, getCourseTimeline, toggleLessonProgress, updateChapter } from '../controllers/timelineController.js';
+import { cloudinaryUploadSignature } from '../controllers/cloudinaryController.js';
 export const router = Router();
 router.get('/health', health);
 router.get('/auth/csrf', csrfToken, (_req, res) => res.json({ ok: true }));
@@ -24,3 +26,9 @@ router.get('/lessons/:lessonId/materials', requireAuth, listMaterials); router.p
 router.patch('/materials/:id', requireAuth, requireRole('teacher'), csrfGuard, updateMaterial); router.delete('/materials/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteMaterial);
 router.get('/profile', requireAuth, me);
 router.patch('/profile', requireAuth, csrfGuard, updateProfile);
+router.get('/classes/:classId/timeline', requireAuth, getCourseTimeline);
+router.post('/classes/:classId/chapters', requireAuth, requireRole('teacher'), csrfGuard, createChapter);
+router.patch('/chapters/:id', requireAuth, requireRole('teacher'), csrfGuard, updateChapter);
+router.delete('/chapters/:id', requireAuth, requireRole('teacher'), csrfGuard, deleteChapter);
+router.patch('/lessons/:lessonId/progress', requireAuth, requireRole('student'), csrfGuard, toggleLessonProgress);
+router.post('/materials/upload-signature', requireAuth, requireRole('teacher'), csrfGuard, cloudinaryUploadSignature);

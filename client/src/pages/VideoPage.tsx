@@ -26,7 +26,7 @@ export function VideoPage() {
     if (!selected) return;
     setTab('videos'); setSelectedVideoId(''); setContentLoading(true);
     Promise.all([api.get(`/lessons/${selected.id}/videos`), api.get(`/lessons/${selected.id}/materials`)]).then(([videoResponse, materialResponse]) => {
-      setVideos(videoResponse.data.data as LessonVideo[]); setMaterials(materialResponse.data.data as LessonMaterial[]);
+      setVideos(videoResponse.data.data as LessonVideo[]); setMaterials((materialResponse.data.data as Array<Record<string, unknown>>).map((item) => ({ ...item, id: String(item._id), url: String(item.externalUrl || item.url || '') })) as LessonMaterial[]);
     }).catch(() => { setVideos([]); setMaterials([]); }).finally(() => setContentLoading(false));
   }, [selected?.id]);
 

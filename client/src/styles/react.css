@@ -59,3 +59,37 @@
 .auth-page { min-height: 100vh; display: grid; grid-template-columns: 1.05fr .95fr; background: var(--bg); }.auth-art { display: grid; place-items: center; align-content: center; gap: 26px; background: var(--primary-soft); position: relative; overflow: hidden; }.auth-art:before, .auth-art:after { content: ''; position: absolute; border-radius: 50%; border: 1px solid rgba(40,124,101,.15); }.auth-art:before { width: 540px; height: 540px; }.auth-art:after { width: 700px; height: 700px; }.auth-art > .biology-logo { position: relative; z-index: 1; width: 180px; height: 180px; }.auth-orbit { position: absolute; border-radius: 50%; }.orbit-one { width: 18px; height: 18px; background: #f3a179; top: 23%; left: 25%; }.orbit-two { width: 11px; height: 11px; background: #68b791; bottom: 25%; right: 20%; }.auth-art p { position: relative; z-index: 1; color: var(--primary); font-size: 18px; line-height: 1.6; text-align: center; margin: 0; }.auth-card { align-self: center; width: min(440px, calc(100% - 48px)); margin: auto; }.auth-brand { color: var(--ink); font-size: 20px; font-weight: 800; text-decoration: none; display: inline-flex; align-items: center; gap: 9px; }.auth-brand .biology-logo { width: 32px; height: 32px; }.auth-card h1 { font-size: 30px; margin: 78px 0 8px; letter-spacing: -1px; }.auth-card > p { color: var(--muted); line-height: 1.6; margin: 0 0 28px; }.auth-form { display: grid; gap: 15px; }.auth-form label { display: grid; gap: 7px; font-size: 12px; font-weight: 700; }.auth-form input { min-height: 44px; border: 1px solid var(--border); border-radius: 11px; padding: 0 13px; outline: none; }.auth-form input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }.auth-form .primary-btn { width: 100%; margin-top: 5px; }.auth-form p { text-align: center; color: var(--muted); font-size: 12px; }.auth-form p a, .forgot-link { color: var(--primary); font-weight: 700; text-decoration: none; }.forgot-link { text-align: right; font-size: 11px; margin-top: -5px; }
 .system-page { min-height: 100vh; display: grid; place-items: center; align-content: center; gap: 12px; text-align: center; padding: 24px; }.system-page h1 { max-width: 540px; margin: 0; font-size: 30px; }.system-page p:not(.eyebrow) { max-width: 420px; color: var(--muted); line-height: 1.6; margin: 0 0 12px; }.system-icon { width: 105px; height: 105px; display: grid; place-items: center; border-radius: 34px; background: var(--primary-soft); color: var(--primary); }.system-icon span { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 18px; background: #fff; }.system-icon svg { width: 30px; }
 @media (max-width: 700px) { .lesson-row { grid-template-columns: minmax(0, 1fr) auto; }.lesson-row > .status { grid-column: 2; grid-row: 1; }.lesson-row .row-actions { grid-column: 1 / -1; justify-content: flex-end; }.table-toolbar { padding: 15px; }.lesson-row, .student-row { padding: 14px 15px; }.student-row { grid-template-columns: auto minmax(0, 1fr) auto; }.student-classes, .student-row > .progress-mini { grid-column: 2; }.student-row > .status, .row-more { grid-column: 3; grid-row: 1; }.student-row > .status { align-self: start; }.row-more { margin-top: 28px; }.search-row { align-items: stretch; flex-direction: column; }.search-field { width: 100%; }.detail-hero { align-items: flex-start; flex-direction: column; }.detail-hero .class-cover { width: 100%; }.settings-grid { grid-template-columns: 1fr; }.profile-card { align-items: flex-start; flex-direction: column; }.auth-page { grid-template-columns: 1fr; }.auth-art { min-height: 230px; }.auth-art p { font-size: 15px; }.auth-card { padding: 30px 0 50px; }.auth-card h1 { margin-top: 44px; } }
+
+/* Login redesign: quiet biology illustration on the left, focused form on the right. */
+.auth-page { grid-template-columns: 1fr 1fr; background: #fff; }
+.auth-art { min-height: 100vh; background: #EAF8F1; isolation: isolate; }
+.auth-art::before { width: 620px; height: 620px; border-color: rgba(40,124,101,.11); }
+.auth-art::after { width: 790px; height: 790px; border-color: rgba(40,124,101,.08); }
+.biology-login-illustration { position: relative; z-index: 1; display: block; width: min(82%, 620px); height: auto; filter: drop-shadow(0 20px 26px rgba(40,124,101,.08)); animation: login-art-in .7s ease-out both; }
+.auth-card { width: min(420px, calc(100% - 56px)); background: #fff; }
+.auth-brand { font-size: 19px; letter-spacing: -.4px; }
+.auth-card h1 { margin: 62px 0 10px; font-size: 32px; line-height: 1.15; letter-spacing: -1.2px; }
+.auth-card > p { margin-bottom: 32px; font-size: 14px; }
+.login-form { gap: 20px; }
+.auth-form label { gap: 8px; font-size: 13px; color: var(--ink); }
+.auth-input { display: flex; align-items: center; min-height: 50px; gap: 11px; padding: 0 14px; border: 1px solid #D9E6DF; border-radius: 12px; color: #789087; background: #fff; transition: border-color .2s ease, box-shadow .2s ease; }
+.auth-input:focus-within { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(40,124,101,.1); }
+.auth-input input { min-width: 0; width: 100%; min-height: 48px; padding: 0; border: 0; border-radius: 0; color: var(--ink); background: transparent; }
+.auth-input input:focus { border: 0; box-shadow: none; }
+.auth-input input::placeholder { color: #A7B5AE; }
+.field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.forgot-link { margin: 0; font-size: 12px; font-weight: 600; }
+.password-toggle { display: grid; place-items: center; flex: 0 0 auto; padding: 3px; border: 0; color: #789087; background: transparent; cursor: pointer; }
+.password-toggle:hover { color: var(--primary); }
+.login-submit { width: 100%; min-height: 52px; margin-top: 4px; border-radius: 12px; justify-content: center; font-size: 14px; box-shadow: 0 8px 18px rgba(40,124,101,.14); }
+@keyframes login-art-in { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 700px) {
+  .auth-page { display: block; }
+  .auth-art { min-height: 210px; height: 29vh; max-height: 260px; }
+  .auth-art::before { width: 300px; height: 300px; }
+  .auth-art::after { width: 390px; height: 390px; }
+  .biology-login-illustration { width: min(78%, 300px); }
+  .auth-card { width: min(420px, calc(100% - 40px)); min-height: 71vh; padding: 34px 0 44px; }
+  .auth-card h1 { margin-top: 44px; font-size: 29px; }
+  .auth-card > p { margin-bottom: 28px; }
+}

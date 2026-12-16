@@ -23,11 +23,12 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { MaterialPreviewModal } from '../components/common/MaterialPreviewModal';
+import { StudentQuizModal } from '../components/learning/StudentQuizModal';
 import { useAppStore } from '../stores/appStore';
 import { useDrivePreview } from '../hooks/useDrivePreview';
 import { api, primeCsrf } from '../services/api';
 import { brand } from '../config/brand';
-import type { LessonMaterial, LessonVideo } from '../types';
+import type { Assignment, LessonMaterial, LessonVideo } from '../types';
 
 type ApiVideo = Omit<LessonVideo, 'id'> & ({ _id: string } | { id: string });
 type Tab = 'videos' | 'materials' | 'homework' | 'about';
@@ -84,6 +85,12 @@ export function VideoPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [openChapters, setOpenChapters] = useState<Record<string, boolean>>({});
   const [previewMaterial, setPreviewMaterial] = useState<LessonMaterial | null>(null);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [activeQuiz, setActiveQuiz] = useState<{
+    assignmentId: string;
+    attemptId?: string | null;
+    viewOnlyResult?: boolean;
+  } | null>(null);
   useEffect(() => {
     if (!classId) return;
     api
@@ -114,12 +121,14 @@ export function VideoPage() {
     setSelectedVideoId('');
     setVideos([]);
     setMaterials([]);
+    setAssignments([]);
     setPreviewMaterial(null);
     setContentLoading(true);
     void Promise.allSettled([
       api.get<{ data: ApiVideo[] }>(`/lessons/${selectedId}/videos`),
       api.get(`/lessons/${selectedId}/materials`),
-    ]).then(([videoResult, materialResult]) => {
+      api.get(`/lessons/${selectedId}/assignments`),
+    ]).then(([videoResult, materialResult, assignmentResult]) => {
       if (cancelled) return;
       if (videoResult.status === 'fulfilled') {
         setVideos(
@@ -137,6 +146,9 @@ export function VideoPage() {
             url: String(item.externalUrl || item.url || ''),
           })) as LessonMaterial[],
         );
+      }
+      if (assignmentResult.status === 'fulfilled') {
+        setAssignments((assignmentResult.value.data.data || []) as Assignment[]);
       }
       if (
         videoResult.status === 'fulfilled' &&
@@ -471,7 +483,7 @@ export function VideoPage() {
               <FileText size={16} /> Tài liệu <span>{lessonMaterials.length}</span>
             </button>
             <button className={tab === 'homework' ? 'is-active' : ''} onClick={() => setTab('homework')}>
-              <FolderOpen size={16} /> Bài tập về nhà <span>{homework.length}</span>
+              <FolderOpen size={16} /> Bài tập về nhà <span>{assignments.length + homework.length}</span>
             </button>
             <button className={tab === 'about' ? 'is-active' : ''} onClick={() => setTab('about')}>
               <BookOpen size={16} /> Giới thiệu
@@ -512,6 +524,57 @@ export function VideoPage() {
               </div>
             ) : tab === 'homework' ? (
               <div className="resource-list">
+                {assignments.map((quiz) => {
+                  const summary = quiz.studentSummary;
+                  return (
+                    <div key={quiz._id} className="quiz-assignment-card">
+                      <div>
+                        <span className="quiz-card-badge">Trắc nghiệm tự chấm điểm</span>
+                        <strong>{quiz.title}</strong>
+                        <small>
+                          {quiz.questionCount ?? quiz.questions?.length ?? 0} câu ·{' '}
+                          {quiz.durationMinutes ? `${quiz.durationMinutes} phút` : 'Không giới hạn'}
+                          {quiz.maxAttempts ? ` · Tối đa ${quiz.maxAttempts} lượt` : ''}
+                          {summary?.bestScoreOn10 !== null && summary?.bestScoreOn10 !== undefined
+                            ? ` · Điểm cao nhất: ${summary.bestScoreOn10}/10`
+                            : ''}
+                        </small>
+                      </div>
+                      <div className="quiz-card-actions">
+                        {summary?.latestAttemptId && (
+                          <button
+                            type="button"
+                            className="secondary-btn"
+                            onClick={() =>
+                              setActiveQuiz({
+                                assignmentId: quiz._id,
+                                attemptId: summary.latestAttemptId,
+                                viewOnlyResult: true,
+                              })
+                            }
+                          >
+                            Xem kết quả
+                          </button>
+                        )}
+                        {user?.role === 'student' && summary?.canStart && (
+                          <button
+                            type="button"
+                            className="primary-btn"
+                            onClick={() =>
+                              setActiveQuiz({
+                                assignmentId: quiz._id,
+                                attemptId: summary.inProgressAttemptId,
+                                viewOnlyResult: false,
+                              })
+                            }
+                          >
+                            {summary.inProgressAttemptId ? 'Tiếp tục làm bài' : 'Làm bài ngay'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
                 {homework.map((item) => (
                   <div key={item.id} className="homework-item">
                     {renderMaterial(item)}
@@ -529,7 +592,7 @@ export function VideoPage() {
                     )}
                   </div>
                 ))}
-                {!homework.length && (
+                {!assignments.length && !homework.length && (
                   <div className="learning-empty-inline">Bài học này chưa có bài tập về nhà.</div>
                 )}
               </div>
@@ -564,6 +627,22 @@ export function VideoPage() {
         </div>
       )}
       <MaterialPreviewModal material={previewMaterial} onClose={() => setPreviewMaterial(null)} />
+      {activeQuiz && (
+        <StudentQuizModal
+          assignmentId={activeQuiz.assignmentId}
+          initialAttemptId={activeQuiz.attemptId}
+          viewOnlyResult={activeQuiz.viewOnlyResult}
+          onClose={() => setActiveQuiz(null)}
+          onSubmitted={() => {
+            if (selectedId) {
+              void api
+                .get(`/lessons/${selectedId}/assignments`)
+                .then(({ data }) => setAssignments((data.data || []) as Assignment[]))
+                .catch(() => undefined);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

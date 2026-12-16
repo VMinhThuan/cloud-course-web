@@ -1,3 +1,4 @@
+import { studentMaterials } from '../services/homework.js';
 import type { Types } from 'mongoose';
 import { User } from '../models/User.js';
 import { Submission } from '../models/Submission.js';
@@ -46,23 +47,23 @@ export async function getClassProgress(req: Request, res: Response, next: NextFu
       Material.find({
         lessonId: { $in: lessonIds }, status: 'visible', isPublished: { $ne: false },
         $or: [{ type: 'homework' }, { category: 'homework' }],
-      }).select('lessonId title').sort({ order: 1, createdAt: 1 }).lean(),
+      }).select('lessonId title description assignedTo reminded dueAt allowLate url externalUrl storageProvider resourceType pageCount originalFilename').sort({ order: 1, createdAt: 1 }).lean(),
       LessonProgress.find({
         classroomId: course._id, studentId: { $in: studentIds }, lessonId: { $in: lessonIds }, isCompleted: true,
       }).select('studentId lessonId').lean(),
     ]);
     const submissions = await Submission.find({
       studentId: { $in: studentIds }, materialId: { $in: homework.map(item => item._id) },
-    }).select('studentId materialId submittedAt').lean();
+    }).select('studentId materialId submittedAt review feedback score filename').lean();
     const rows = students.map(student => ({
       ...student, completed: [] as string[],
-      submissions: [] as { id: string; materialId: string; submittedAt: Date }[],
+      submissions: [] as { id: string; materialId: string; submittedAt: Date; review?: string; feedback?: string | null; score?: number | null; filename: string }[],
     }));
     const byStudent = new Map(rows.map(row => [String(row._id), row]));
     for (const row of completions) byStudent.get(String(row.studentId))?.completed.push(String(row.lessonId));
     for (const item of submissions) {
       byStudent.get(String(item.studentId))?.submissions.push({
-        id: String(item._id), materialId: String(item.materialId), submittedAt: item.submittedAt,
+        id: String(item._id), materialId: String(item.materialId), submittedAt: item.submittedAt, review: item.review, score: item.score, feedback: item.feedback, filename: item.filename,
       });
     }
     res.set('Cache-Control', 'private, no-store').json({ data: { lessons, homework, students: rows } });
@@ -84,7 +85,7 @@ export async function getCourseTimeline(req: Request, res: Response) {
   const lessonIds = lessons.map((lesson) => lesson._id);
   const [videoCounts, materialCounts, progressRows, studentCount] = await Promise.all([
     Video.aggregate([{ $match: { lessonId: { $in: lessonIds }, ...(student ? { status: 'visible' } : {}) } }, { $group: { _id: '$lessonId', count: { $sum: 1 } } }]),
-    Material.aggregate([{ $match: { lessonId: { $in: lessonIds }, ...(student ? { status: 'visible' } : {}) } }, { $group: { _id: '$lessonId', count: { $sum: 1 } } }]),
+    Material.aggregate([{ $match: { lessonId: { $in: lessonIds }, ...(student ? studentMaterials(req.user!.sub) : {}) } }, { $group: { _id: '$lessonId', count: { $sum: 1 } } }]),
     student ? LessonProgress.find({ studentId: req.user!.sub, classroomId: course._id }).lean() : [],
     Enrollment.countDocuments(activeEnrollment({ classroomId: course._id })),
   ]);

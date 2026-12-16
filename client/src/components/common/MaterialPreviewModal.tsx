@@ -10,7 +10,7 @@ export interface PreviewMaterialItem {
   title: string;
   url: string;
   externalUrl?: string;
-  storageProvider?: 'cloudinary' | 'google_drive';
+  storageProvider?: 'cloudinary' | 'google_drive' | 'private';
   resourceType?: string;
   pageCount?: number;
   originalFilename?: string;
@@ -179,12 +179,12 @@ export function MaterialPreviewModal({
       anchor.click();
       return;
     }
-    if (material.storageProvider === 'cloudinary') {
+    if (material.storageProvider === 'cloudinary' || material.storageProvider === 'private') {
       try {
         const response = await api.get<Blob>(`/materials/${material.id}/file?download=1`, {
           responseType: 'blob',
         });
-        const url = URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+        const url = URL.createObjectURL(response.data);
         const anchor = document.createElement('a');
         anchor.href = url;
         anchor.download = downloadFilename;
@@ -212,7 +212,7 @@ export function MaterialPreviewModal({
             <div>
               <h2>{material.title}</h2>
               <small>
-                {material.storageProvider === 'cloudinary' ? 'Cloudinary PDF' : 'Google Drive'}
+                {material.storageProvider === 'private' ? 'Tệp đính kèm' : material.storageProvider === 'cloudinary' ? 'Cloudinary' : 'Google Drive'}
                 {material.originalFilename ? ` · ${material.originalFilename}` : ''}
               </small>
             </div>
@@ -264,7 +264,10 @@ export function MaterialPreviewModal({
             />
           )}
 
-          {state.kind === 'blob' && (
+          {state.kind === 'blob' && /\.(png|jpe?g)$/i.test(downloadFilename) && (
+            <img className="pdf-preview-frame" style={{ objectFit: 'contain' }} src={state.blobUrl} alt={material.title} />
+          )}
+          {state.kind === 'blob' && !/\.(png|jpe?g)$/i.test(downloadFilename) && (
             <iframe
               className="pdf-preview-frame"
               src={state.blobUrl}
@@ -297,7 +300,7 @@ export function MaterialPreviewModal({
           {state.kind === 'error' && (
             <div className="pdf-preview-state is-error">
               <AlertTriangle size={28} />
-              <strong>Không thể xem trước file PDF</strong>
+              <strong>Không thể xem trước tệp</strong>
               <p>{state.message}</p>
               {state.code === 'CLOUDINARY_PDF_BLOCKED' && (
                 <ol className="pdf-fix-steps">

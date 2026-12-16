@@ -1,3 +1,6 @@
+import { uploadMaterial } from '../../services/uploadMaterial';
+import { Link } from 'react-router-dom';
+import { useAppStore } from '../../stores/appStore';
 import { StudentSubmissions } from './HomeworkSubmission';
 import { CloudUpload, Download, Eye, FileText, FolderOpen, Link2, Loader2, Pencil, Plus, Trash2, UploadCloud, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -7,7 +10,7 @@ import { parseDriveUrl } from '../../utils/drive';
 import { MaterialPreviewModal, type PreviewMaterialItem } from '../common/MaterialPreviewModal';
 
 type Category = 'handwritten' | 'printed' | 'homework' | 'answer' | 'reference';
-type Provider = 'google_drive' | 'cloudinary';
+type Provider = 'google_drive' | 'cloudinary' | 'private';
 type Material = {
   _id: string;
   title: string;
@@ -52,51 +55,8 @@ function toPreviewItem(item: Material): PreviewMaterialItem {
   };
 }
 
-async function uploadPdfToCloudinary(
-  file: File,
-  sig: {
-    apiKey: string;
-    timestamp: number;
-    folder: string;
-    signature: string;
-    resourceType?: string;
-    uploadUrl: string;
-    rawUploadUrl?: string;
-    maxFileSize?: number;
-  },
-) {
-  if (sig.maxFileSize && file.size > sig.maxFileSize) {
-    const limitMb = Math.round(sig.maxFileSize / 1024 / 1024);
-    throw new Error(`File "${file.name}" vượt quá giới hạn ${limitMb}MB.`);
-  }
-
-  const attempt = async (endpoint: string, resourceType: string) => {
-    const body = new FormData();
-    body.append('file', file);
-    body.append('api_key', sig.apiKey);
-    body.append('timestamp', String(sig.timestamp));
-    body.append('folder', sig.folder);
-    body.append('signature', sig.signature);
-    body.append('resource_type', resourceType);
-    const response = await fetch(endpoint, { method: 'POST', body });
-    const result = await response.json();
-    return { ok: response.ok && !result.error, status: response.status, result, resourceType };
-  };
-
-  const primaryType = sig.resourceType || 'image';
-  const primary = await attempt(sig.uploadUrl, primaryType);
-  if (primary.ok) return primary;
-
-  if (primaryType !== 'raw' && sig.rawUploadUrl && primary.status >= 400 && primary.status < 500) {
-    const fallback = await attempt(sig.rawUploadUrl, 'raw');
-    if (fallback.ok) return fallback;
-    throw new Error(fallback.result?.error?.message || 'Cloudinary từ chối upload file PDF.');
-  }
-
-  throw new Error(primary.result?.error?.message || 'Cloudinary từ chối upload file PDF.');
-}
-
 export function MaterialManager({ lessonId }: { lessonId: string }) {
+  const lesson = useAppStore(state=>state.lessons.find(row=>row.id===lessonId));
   const [items, setItems] = useState<Material[]>([]);
   const [filter, setFilter] = useState<Category | 'all'>('all');
   const [open, setOpen] = useState(false);
@@ -156,7 +116,7 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
         if (!files.length) throw new Error('Hãy chọn ít nhất một file PDF.');
         for (const file of files) {
           const signature = await api.post('/materials/upload-signature');
-          const { result: upload, resourceType } = await uploadPdfToCloudinary(file, signature.data.data);
+          const { result: upload, resourceType } = await uploadMaterial(file, signature.data.data);
           const { data } = await api.post(`/lessons/${lessonId}/materials`, {
             title: file.name.replace(/\.pdf$/i, ''),
             category: form.category,
@@ -230,6 +190,7 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
         <div>
           <p className="eyebrow">Nội dung buổi học</p>
           <h2><FolderOpen size={18} /> Tài liệu và bài tập <span>{items.length}</span></h2>
+          {lesson?.status==='published' && !lesson.hidden && <Link className="hw-link" to={`/teacher/classes/${lesson.classId}?homework=${lessonId}`}>Giao bài và chấm BTVN</Link>}
           <p>Tập trung bản viết tay, bản in, BTVN, đáp án và tài liệu khác.</p>
         </div>
         <button type="button" className="primary-btn" onClick={() => setOpen(true)}>
@@ -254,7 +215,7 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
       <div className="material-list resource-list-builder">
         {visible.map((item) => {
           const downloadHref =
-            item.storageProvider === 'cloudinary'
+            item.storageProvider !== 'google_drive' && item.storageProvider
               ? `${apiBase}/materials/${item._id}/file?download=1`
               : item.url || item.externalUrl;
           return (
@@ -264,7 +225,7 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
                 <div>
                   <strong>{item.title}</strong>
                   <small>
-                    <em>{labels[item.category]}</em> · {item.storageProvider === 'cloudinary' ? 'Cloudinary' : 'Google Drive'}
+                    <em>{labels[item.category]}</em> · {item.storageProvider === 'private' ? 'Tệp đính kèm' : item.storageProvider === 'cloudinary' ? 'Cloudinary' : 'Google Drive'}
                     {item.fileSize ? ` · ${(item.fileSize / 1024 / 1024).toFixed(1)}MB` : ''}
                   </small>
                 </div>
@@ -273,7 +234,7 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
                   className="material-preview-btn"
                   onClick={() => setPreviewItem(toPreviewItem(item))}
                 >
-                  <Eye size={14} /> Xem PDF
+                  <Eye size={14} /> Xem tệp
                 </button>
                 <a
                   href={downloadHref}
@@ -321,6 +282,7 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
                 ))}
               </select>
             </label>
+            {form.category==='homework' && <p>Thêm tại đây sẽ giao cho cả lớp, không giới hạn thời gian. Để chọn học sinh và đặt hạn, dùng Quản lý BTVN trong lớp học.</p>}
             {mode === 'google_drive' ? (
               <>
                 <label>

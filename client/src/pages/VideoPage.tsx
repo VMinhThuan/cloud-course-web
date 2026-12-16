@@ -1,4 +1,4 @@
-import { HomeworkSubmission } from '../components/lessons/HomeworkSubmission';
+import { HomeworkSubmission, workStatus } from '../components/lessons/HomeworkSubmission';
 import {
   BookOpen,
   Check,
@@ -138,6 +138,16 @@ export function VideoPage() {
           })) as LessonMaterial[],
         );
       }
+      if (
+        videoResult.status === 'fulfilled' &&
+        !videoResult.value.data.data.length &&
+        !selected?.driveUrl &&
+        materialResult.status === 'fulfilled'
+      ) {
+        const items = materialResult.value.data.data as LessonMaterial[];
+        if (items.some((i) => i.category === 'homework' || i.type === 'homework')) setTab('homework');
+        else if (items.length) setTab('materials');
+      }
       if (videoResult.status === 'rejected' || materialResult.status === 'rejected')
         toast.error('Một phần nội dung bài học chưa tải được. Hãy tải lại trang.');
       setContentLoading(false);
@@ -243,7 +253,7 @@ export function VideoPage() {
   const apiBase = api.defaults.baseURL || '/api';
   const renderMaterial = (material: LessonMaterial) => {
     const downloadHref =
-      material.storageProvider === 'cloudinary'
+      material.storageProvider !== 'google_drive' && material.storageProvider
         ? `${apiBase}/materials/${material.id}/file?download=1`
         : material.url;
     return (
@@ -268,7 +278,7 @@ export function VideoPage() {
           <small>
             {materialLabels[material.type]}
             {material.storageProvider
-              ? ` · ${material.storageProvider === 'google_drive' ? 'Google Drive' : 'Cloudinary PDF'}`
+              ? ` · ${material.storageProvider === 'google_drive' ? 'Google Drive' : 'Tệp đính kèm'}`
               : ''}
           </small>
         </span>
@@ -338,7 +348,7 @@ export function VideoPage() {
                     {item.title}
                     {key === 'homework' && item.submission && (
                       <small className="work-complete">
-                        <CircleCheck size={13} /> Đã hoàn thành
+                        <CircleCheck size={13} /> {workStatus(item)}
                       </small>
                     )}
                   </span>
@@ -371,41 +381,43 @@ export function VideoPage() {
       </div>
       <div className="learning-grid">
         <section className="learning-content">
-          <div className="learning-player-wrap" ref={playerRef}>
-            <div className="learning-player">
-              {info.valid ? (
-                <iframe
-                  key={currentVideo?.id}
-                  src={info.embedUrl}
-                  allow="autoplay; fullscreen"
-                  allowFullScreen
-                  title={currentVideo?.title || selected.title}
-                />
-              ) : (
-                <div className="player-empty">
-                  <strong>Video chưa có đường dẫn hợp lệ</strong>
-                  <span>Hãy thử tải lại hoặc mở video trực tiếp trên Google Drive.</span>
-                  <button onClick={() => toast.info('Hãy nhờ giáo viên kiểm tra quyền truy cập Google Drive.')}>
-                    <HelpCircle size={15} /> Cần quyền truy cập?
-                  </button>
-                </div>
-              )}
+          {currentVideo && (
+            <div className="learning-player-wrap" ref={playerRef}>
+              <div className="learning-player">
+                {info.valid ? (
+                  <iframe
+                    key={currentVideo?.id}
+                    src={info.embedUrl}
+                    allow="autoplay; fullscreen"
+                    allowFullScreen
+                    title={currentVideo?.title || selected.title}
+                  />
+                ) : (
+                  <div className="player-empty">
+                    <strong>Video chưa có đường dẫn hợp lệ</strong>
+                    <span>Hãy thử tải lại hoặc mở video trực tiếp trên Google Drive.</span>
+                    <button onClick={() => toast.info('Hãy nhờ giáo viên kiểm tra quyền truy cập Google Drive.')}>
+                      <HelpCircle size={15} /> Cần quyền truy cập?
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="player-status">
+                <span>
+                  <Play size={14} fill="currentColor" /> {currentVideo?.title || 'Video bài giảng'}
+                </span>
+                <button
+                  onClick={() => {
+                    const frame = document.querySelector<HTMLIFrameElement>('.learning-player iframe');
+                    if (frame) frame.src = frame.src;
+                    else toast.info('Bài giảng này chưa có link video.');
+                  }}
+                >
+                  <RotateCw size={14} /> Tải lại
+                </button>
+              </div>
             </div>
-            <div className="player-status">
-              <span>
-                <Play size={14} fill="currentColor" /> {currentVideo?.title || 'Video bài giảng'}
-              </span>
-              <button
-                onClick={() => {
-                  const frame = document.querySelector<HTMLIFrameElement>('.learning-player iframe');
-                  if (frame) frame.src = frame.src;
-                  else toast.info('Bài giảng này chưa có link video.');
-                }}
-              >
-                <RotateCw size={14} /> Tải lại
-              </button>
-            </div>
-          </div>
+          )}
           <div className="learning-heading">
             <div>
               <p className="learning-kicker">Chương · Buổi {selected.session}</p>
@@ -509,7 +521,7 @@ export function VideoPage() {
                         onSaved={(submission) =>
                           setMaterials((current) =>
                             current.map((material) =>
-                              material.id === item.id ? { ...material, submission } : material,
+                              material.id === item.id ? { ...material, submission, reminder: false } : material,
                             ),
                           )
                         }

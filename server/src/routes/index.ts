@@ -1,4 +1,4 @@
-import { submitHomework, listSubmissions, downloadSubmission } from '../controllers/submissionController.js';
+import { uploadAssignment, myHomework, reviewWork, remindStudents, submitHomework, listSubmissions, downloadSubmission } from '../controllers/submissionController.js';
 import { Router, raw } from 'express';
 import { health } from '../controllers/healthController.js';
 import { changePassword, forgotPassword, login, logout, me, refresh, register, resetPassword, updateProfile } from '../controllers/authController.js';
@@ -40,3 +40,9 @@ router.put('/materials/:id/submission', requireAuth, requireRole('student'), csr
   raw({ type: 'application/octet-stream', limit: '4mb', inflate: false }), submitHomework);
 router.get('/materials/:id/submissions', requireAuth, requireRole('teacher'), listSubmissions);
 router.get('/materials/:id/submissions/:submissionId/file', requireAuth, downloadSubmission);
+router.get('/homework', requireAuth, requireRole('student'), myHomework);
+router.patch('/materials/:id/submissions/:submissionId/review', requireAuth, requireRole('teacher'), csrfGuard, reviewWork);
+router.post('/materials/:id/reminders', requireAuth, requireRole('teacher'), csrfGuard, remindStudents);
+
+router.post('/lessons/:lessonId/homework-file', requireAuth, requireRole('teacher'), csrfGuard,
+  raw({ type: 'multipart/form-data', limit: '4300kb', inflate: false }), uploadAssignment);

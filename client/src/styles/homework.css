@@ -1,0 +1,33 @@
+.hw-page .homework-item { margin: 16px 0; overflow-wrap: anywhere; }
+.hw-heading, .hw-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.hw-heading { padding:16px; justify-content:space-between; }
+.hw-heading h3 { margin:6px 0 0; font-size:17px; }
+.hw-heading a,.hw-link { font-size:13px; color:#047857; font-weight:600; }
+.hw-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.hw-manager .primary-btn { background:#047857; color:white; padding:10px 16px; border-radius:8px; }
+.hw-heading button,.hw-manager button:not(.primary-btn) { border-radius:8px; background:#ecfdf5; color:#047857; padding:10px 13px; font-size:13px; font-weight:600; }
+.hw-manager button:disabled {opacity:.55}
+.hw-manager .hw-task > summary { grid-template-columns:2fr 1.2fr 1.25fr auto; }
+.hw-manager .hw-task { margin-top:16px; }
+.hw-manager .hw-review { border:0; }
+.hw-manager .hw-review summary { display:block; padding:8px 0; color:#047857; font-weight:700; text-decoration:underline; }
+.hw-review iframe,.hw-review img { display:block; width:100%; max-height:60vh; object-fit:contain; margin:14px 0; }
+.hw-review iframe { height:60vh; }
+.hw-manager label {display:block; margin:12px 0; font-weight:600; color:#334155;}
+.hw-manager :is(label input:not([type=checkbox]),label select,textarea,.hw-editor input[type=search]) {
+ display:block; margin-top:6px; width:100%; padding:10px; border:1px solid #cbd5e1; background:white; border-radius:8px; font:inherit; font-weight:400; min-width:0;
+}
+.hw-manager textarea {min-height:76px;}
+.hw-manager input[type=checkbox] {width:16px;height:16px;vertical-align:middle;accent-color:#047857;margin-right:6px}
+.hw-editor { max-width:720px; margin:18px auto; padding:18px; background:#f8fafc; border-radius:12px; }
+.hw-recipients { max-height:200px; overflow:auto; overflow-wrap:anywhere; }
+.hw-student { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:14px; padding:14px 4px; border-top:1px solid #e2e8f0; overflow-wrap:anywhere; }
+.hw-student small {display:block;margin-top:4px;}
+.hw-student .report-missing {margin-right:12px;}
+.hw-student .hw-actions {margin-bottom:10px;}
+@media(max-width:760px){
+ .hw-manager .hw-task > summary {grid-template-columns:1fr 1fr;}
+ .hw-student {grid-template-columns: minmax(0,1fr);}
+ .hw-editor {padding:12px;}
+ .hw-manager .hw-task > summary > span:first-child {grid-column:1/-1;}
+}

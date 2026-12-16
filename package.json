@@ -12,7 +12,8 @@
     "typecheck": "npm run typecheck --workspace client && npm run typecheck --workspace server",
     "lint": "npm run lint --workspace client && npm run lint --workspace server",
     "test": "npm run test --workspace client && npm run test --workspace server",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "demo": "node --import=tsx scripts/demo.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

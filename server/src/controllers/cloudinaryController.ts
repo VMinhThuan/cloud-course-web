@@ -1,3 +1,4 @@
+import { publishedLesson, studentMaterials } from '../services/homework.js';
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import { connectMongo } from '../config/mongo.js';
@@ -89,7 +90,7 @@ export function cloudinaryUploadSignature(req: Request, res: Response) {
 
 export async function streamMaterialFile(req: Request, res: Response) {
   await connectMongo();
-  const material = await Material.findById(req.params.id).lean();
+  const material = await Material.findOne({ _id: req.params.id, ...(req.user?.role === 'student' ? studentMaterials(req.user.sub) : {}) }).lean();
   if (!material) return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
   const lesson = await Lesson.findById(material.lessonId).lean();
   if (!lesson) return res.status(404).json({ error: 'Không tìm thấy bài học.' });
@@ -98,9 +99,19 @@ export async function streamMaterialFile(req: Request, res: Response) {
     if (String(lesson.ownerId) !== req.user.sub) return res.status(403).json({ error: 'Không có quyền truy cập.' });
   } else {
     const enrolled = await Enrollment.exists(activeEnrollment({ studentId: req.user?.sub, classroomId: lesson.classId }));
-    if (!enrolled || lesson.status !== 'published' || lesson.hidden || material.status !== 'visible') {
+    if (!enrolled || !await publishedLesson(lesson)) {
       return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
     }
+  }
+
+  if (material.storageProvider === 'private') {
+    const stored = await Material.findById(material._id).select('+attachment');
+    if (!stored?.attachment) return res.sendStatus(404);
+    const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+    const filename = encodeURIComponent(stored.originalFilename).replace(/'/g, '%27');
+    return res.set('Cache-Control','private, no-store')
+      .set('Content-Disposition', `${disposition}; filename*=UTF-8''${filename}`)
+      .type(stored.mimeType).send(stored.attachment);
   }
 
   const targetUrl = material.externalUrl || material.url;

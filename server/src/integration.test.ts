@@ -101,6 +101,52 @@ const rowFor = (report: typeof beforeCompletion, email: string) =>
 assert.equal(rowFor(beforeCompletion, studentEmail).submissions[0].materialId, secondId);
 assert.equal(rowFor(beforeCompletion, studentEmail).completed.length, 0);
 assert.equal(rowFor(beforeCompletion, otherEmail).submissions.length, 0);
+const homeworkUrl = `/api/materials/${firstId}`;
+const configure = (params:object) => teacher.agent.patch(homeworkUrl).set('x-csrf-token',teacher.token).send(params);
+await configure({assignedTo:[studentId], dueAt:'2020-01-01T00:00:00.000Z', allowLate:false}).expect(200);
+await upload(firstId,'%PDF-1.4').expect(403);
+await other.agent.get(homeworkUrl+'/file').expect(404);
+await other.agent.put(homeworkUrl+'/submission?filename=test.pdf').set('x-csrf-token',other.token)
+  .type('application/octet-stream').send(Buffer.from('%PDF-1.4')).expect(404);
+const mine = async (account: typeof student) => (await account.agent.get('/api/homework').expect(200)).body.data.items
+  .find((item:{_id:string})=>item._id===firstId);
+assert.equal(await mine(other), undefined);
+assert.equal((await other.agent.get(materialPath)).body.data.some((row:{_id:string})=>row._id===firstId),false);
+await teacher.agent.post(homeworkUrl+'/reminders').set('x-csrf-token',teacher.token).send({studentIds:[studentId]}).expect(200);
+assert.equal((await mine(student)).reminder,true);
+assert.equal((await mine(student)).assignedTo,undefined);
+await configure({allowLate:true}).expect(200);
+const original=(await upload(firstId,'%PDF-1.4').expect(200)).body.data;
+assert.equal((await mine(student)).reminder,false);
+const reviewUrl=homeworkUrl+'/submissions/'+original._id+'/review';
+const grade=(params:object)=>teacher.agent.patch(reviewUrl).set('x-csrf-token',teacher.token)
+  .send({submittedAt:original.submittedAt,review:'graded',score:9,feedback:'Tốt',...params});
+await student.agent.patch(reviewUrl).set('x-csrf-token',student.token).send({}).expect(403);
+await grade({score:11}).expect(400);
+await grade({}).expect(200);
+assert.equal((await mine(student)).submission.score,9);
+await upload(firstId,'%PDF-1.5').expect(409);
+await configure({allowLate:false}).expect(200);
+await grade({review:'redo'}).expect(200);
+await upload(firstId,'%PDF-1.5').expect(200);
+assert.equal((await mine(student)).submission.review,'pending');
+assert.equal((await mine(student)).submission.score,undefined);
+await grade({}).expect(409);
+const uploadRoute = `/api/lessons/${lessonId}/homework-file`;
+const fileFields = JSON.stringify({
+  title: 'Bài có tệp', description: 'Đề riêng', dueAt: null, allowLate: true, assignedTo: [studentId],
+});
+const samplePdf = Buffer.from('%PDF-1.7\n%%EOF');
+const attached = await teacher.agent.post(uploadRoute).set('x-csrf-token', teacher.token)
+  .field('assignment', fileFields).attach('file', samplePdf, 'phieu.pdf').expect(201);
+const attachedId = attached.body.data._id;
+const attachedPath = `/api/materials/${attachedId}/file`;
+assert.deepEqual((await student.agent.get(attachedPath).expect(200)).body, samplePdf);
+await other.agent.get(attachedPath).expect(404);
+await student.agent.post(uploadRoute).set('x-csrf-token', student.token).expect(403);
+const attachmentList = (await student.agent.get(materialPath)).body.data;
+assert.equal(attachmentList.find((row:{_id:string}) => row._id === attachedId).attachment, undefined);
+await teacher.agent.delete(`/api/materials/${attachedId}`).set('x-csrf-token', teacher.token).expect(204);
 const timeline = await student.agent.get(`/api/classes/${classId}/timeline`).expect(200);
 assert.equal(timeline.body.data.chapters[0].lessons[0]._id, lessonId, 'student timeline should include enrolled lesson');
 await student.agent.patch(`/api/lessons/${lessonId}/progress`).set('x-csrf-token', student.token).send({ completed: true }).expect(200);

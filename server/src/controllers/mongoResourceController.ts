@@ -1,3 +1,4 @@
+import { publishedLesson, studentMaterials, validRecipients, withStudentWork } from '../services/homework.js';
 import { Submission } from '../models/Submission.js';
 import type { Request, Response } from 'express';
 import { connectMongo } from '../config/mongo.js';
@@ -69,7 +70,10 @@ async function listLessonsForStudent(studentId: string) { return Lesson.find({ c
 
 const videoInput = z.object({ title: z.string().min(2), description: z.string().optional().default(''), originalUrl: z.string().url(), driveFileId: z.string().min(3), resourceKey: z.string().optional().default(''), order: z.number().int().min(0).optional().default(0), status: z.enum(['visible', 'hidden']).optional().default('visible') });
 const optionalUrl = z.union([z.string().url(), z.literal('')]).optional().default('');
-const materialInputBase = z.object({ title: z.string().min(2), description: z.string().optional().default(''), url: optionalUrl, externalUrl: optionalUrl, category: z.enum(['handwritten', 'printed', 'homework', 'answer', 'reference']).optional().default('handwritten'), type: z.enum(['lesson', 'homework', 'answer', 'reference']).default('lesson'), storageProvider: z.enum(['cloudinary', 'google_drive']).optional().default('google_drive'), cloudinaryPublicId: z.string().optional().default(''), driveFileId: z.string().optional().default(''), resourceType: z.string().optional().default('raw'), pageCount: z.number().int().nonnegative().optional().default(0), originalFilename: z.string().optional().default(''), fileSize: z.number().nonnegative().nullable().optional().default(null), mimeType: z.string().optional().default(''), order: z.number().int().min(0).optional().default(0), status: z.enum(['visible', 'hidden']).optional().default('visible'), isPublished: z.boolean().optional().default(true) });
+const materialInputBase = z.object({
+  assignedTo: z.array(z.string().regex(/^[a-f0-9]{24}$/)).optional(),
+  dueAt: z.string().datetime().nullable().optional(), allowLate: z.boolean().optional(),
+ title: z.string().min(2), description: z.string().optional().default(''), url: optionalUrl, externalUrl: optionalUrl, category: z.enum(['handwritten', 'printed', 'homework', 'answer', 'reference']).optional().default('handwritten'), type: z.enum(['lesson', 'homework', 'answer', 'reference']).default('lesson'), storageProvider: z.enum(['cloudinary', 'google_drive']).optional().default('google_drive'), cloudinaryPublicId: z.string().optional().default(''), driveFileId: z.string().optional().default(''), resourceType: z.string().optional().default('raw'), pageCount: z.number().int().nonnegative().optional().default(0), originalFilename: z.string().optional().default(''), fileSize: z.number().nonnegative().nullable().optional().default(null), mimeType: z.string().optional().default(''), order: z.number().int().min(0).optional().default(0), status: z.enum(['visible', 'hidden']).optional().default('visible'), isPublished: z.boolean().optional().default(true) });
 const materialInput = materialInputBase.superRefine((value, context) => { if (value.storageProvider === 'cloudinary' && !value.cloudinaryPublicId && !value.externalUrl && !value.url) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Cloudinary material requires a file URL or public ID', path: ['cloudinaryPublicId'] }); if (value.storageProvider === 'google_drive' && !value.externalUrl && !value.url) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Google Drive material requires a URL', path: ['url'] }); });
 
 export async function lessonForActor(lessonId: string, actor: Request['user']) {
@@ -77,7 +81,7 @@ export async function lessonForActor(lessonId: string, actor: Request['user']) {
   if (!lesson) return null;
   if (actor?.role === 'teacher') return String(lesson.ownerId) === actor.sub ? lesson : null;
   const enrolled = await Enrollment.exists(activeEnrollment({ studentId: actor?.sub, classroomId: lesson.classId }));
-  return enrolled && lesson.status === 'published' && !lesson.hidden ? lesson : null;
+  return enrolled && await publishedLesson(lesson) ? lesson : null;
 }
 
 export async function listVideos(req: Request, res: Response) { await connectMongo(); const lesson = await lessonForActor(String(req.params.lessonId), req.user); if (!lesson) return res.status(404).json({ error: 'Lesson not found' }); const filter: Record<string, unknown> = { lessonId: lesson._id }; if (req.user?.role === 'student') filter.status = 'visible'; const data = await Video.find(filter).sort({ order: 1, createdAt: 1 }).lean(); res.json({ data }); }
@@ -90,17 +94,38 @@ export async function listMaterials(req: Request, res: Response) {
   if (!lesson) return res.status(404).json({ error: 'Lesson not found' });
   const student = req.user?.role === 'student';
   const data = await Material.find({
-    lessonId: lesson._id, ...(student ? { status: 'visible', isPublished: { $ne: false } } : {}),
+    lessonId: lesson._id, ...(student ? studentMaterials(req.user!.sub) : {}),
   }).sort({ order: 1, createdAt: 1 }).lean();
   if (!student) return res.json({ data });
-  const submissions = await Submission.find({ lessonId: lesson._id, studentId: req.user!.sub })
-    .select('materialId filename submittedAt').lean();
-  const byMaterial = new Map(submissions.map(item => [String(item.materialId), item]));
-  res.set('Cache-Control', 'private, no-store').json({
-    data: data.map(item => ({ ...item, submission: byMaterial.get(String(item._id)) })),
-  });
+  res.set('Cache-Control', 'private, no-store').json({ data: await withStudentWork(data, req.user!.sub) });
 }
-export async function createMaterial(req: Request, res: Response) { const input = materialInput.parse(req.body); await connectMongo(); const lesson = await lessonForActor(String(req.params.lessonId), req.user); if (!lesson || req.user?.role !== 'teacher') return res.status(404).json({ error: 'Lesson not found' }); const data = await Material.create({ ...input, lessonId: lesson._id, ownerId: req.user.sub }); await logActivity(req.user.sub, 'material.created', 'material', String(data._id), { lessonId: String(lesson._id) }); res.status(201).json({ data }); }
-export async function updateMaterial(req: Request, res: Response) { const input = materialInputBase.partial().parse(req.body); await connectMongo(); const data = await Material.findOneAndUpdate({ _id: req.params.id, ownerId: req.user?.sub }, input, { new: true, runValidators: true }).lean(); if (!data) return res.status(404).json({ error: 'Material not found' }); res.json({ data }); }
+
+export async function createMaterial(req: Request, res: Response, next: import('express').NextFunction) {
+  try {
+    const input = materialInput.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Kiểm tra tên, đường dẫn và hạn nộp.' });
+    const lesson = await lessonForActor(String(req.params.lessonId), req.user);
+    if (!lesson || req.user?.role !== 'teacher') return res.sendStatus(404);
+    if (!await validRecipients(lesson.classId, input.data.assignedTo)) return res.status(400).json({ error: 'Học sinh không thuộc lớp này.' });
+    const data = await Material.create({ ...input.data, lessonId: lesson._id, ownerId: req.user.sub });
+    await logActivity(req.user.sub, 'material.created', 'material', String(data._id), { lessonId: String(lesson._id) });
+    res.status(201).json({ data });
+  } catch (error) { next(error); }
+}
+
+export async function updateMaterial(req: Request, res: Response, next: import('express').NextFunction) {
+  try {
+    const input = materialInputBase.partial().safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Kiểm tra lại thông tin bài tập.' });
+    const material = await Material.findOne({ _id: req.params.id, ownerId: req.user!.sub });
+    if (!material) return res.sendStatus(404);
+    const lesson = await lessonForActor(String(material.lessonId), req.user);
+    if (!lesson || !await validRecipients(lesson.classId, input.data.assignedTo)) return res.sendStatus(400);
+    material.set(input.data);
+    if (material.assignedTo.length) material.reminded = material.reminded.filter(id => material.assignedTo.includes(id));
+    await material.save();
+    res.json({ data: material });
+  } catch (error) { next(error); }
+}
 export async function deleteMaterial(req: Request, res: Response) { await connectMongo(); const data = await Material.findOneAndDelete({ _id: req.params.id, ownerId: req.user?.sub }); if (!data) return res.status(404).json({ error: 'Material not found' }); await Submission.deleteMany({ materialId: data._id }); res.status(204).send(); }
 export async function openVideo(req: Request, res: Response) { await connectMongo(); const video = await Video.findById(req.params.id).lean(); if (!video) return res.status(404).json({ error: 'Video not found' }); const lesson = await lessonForActor(String(video.lessonId), req.user); if (!lesson || video.status !== 'visible') return res.status(404).json({ error: 'Video not found' }); if (req.user?.role === 'student') { const data = await VideoHistory.findOneAndUpdate({ studentId: req.user.sub, videoId: video._id }, { $setOnInsert: { firstOpenedAt: new Date(), lessonId: lesson._id, classroomId: lesson.classId }, $set: { lastOpenedAt: new Date() } }, { upsert: true, new: true }); return res.json({ data }); } res.json({ data: null }); }

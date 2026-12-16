@@ -1,23 +1,36 @@
+import type { Evaluation } from '../../types';
+import { HomeworkManager, assigned } from './HomeworkManager';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, CircleCheck, Download, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../services/api';
 import './ClassProgress.css';
 
-type Student = {
+export type Student = {
   _id: string;
   name: string;
   email: string;
   completed: string[];
-  submissions: { id: string; materialId: string; submittedAt: string }[];
+  submissions: (Evaluation & { id: string; materialId: string; submittedAt: string; filename: string })[];
 };
-type Report = {
+export type Report = {
   lessons: { _id: string; title: string; session: string }[];
-  homework: { _id: string; title: string; lessonId: string }[];
+  homework: {
+    _id: string;
+    title: string;
+    lessonId: string;
+    description?: string;
+    assignedTo?: string[];
+    reminded?: string[];
+    dueAt?: string | null;
+    allowLate?: boolean;
+    url: string;
+    originalFilename?: string;
+  }[];
   students: Student[];
 };
 
-export function ClassProgress({ classId }: { classId: string }) {
+export function ClassProgress({ classId, manage = false }: { classId: string; manage?: boolean }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const { data, isFetching, isError, refetch } = useQuery({
@@ -35,15 +48,30 @@ export function ClassProgress({ classId }: { classId: string }) {
     );
   if (!data) return <div className="content-loading">Đang tải tiến độ học sinh…</div>;
   const { lessons, homework, students } = data;
-  const missing = (student: Student) => student.submissions.length < homework.length;
-  const done = (student: Student) =>
-    lessons.length > 0 && student.completed.length === lessons.length && !missing(student);
+  if (manage) return <HomeworkManager report={data} reload={refetch} />;
+  const rows = students.map((student) => {
+    const work = new Map(student.submissions.map((item) => [item.materialId, item]));
+    const required = homework.filter((item) => assigned(item, student));
+    const count = required.filter((item) => {
+      const submission = work.get(item._id);
+      return submission && submission.review !== 'redo';
+    }).length;
+    const missing = count < required.length;
+    const done = lessons.length > 0 && student.completed.length === lessons.length && !missing;
+    return { student, work, total: required.length, count, missing, done };
+  });
+  const completed = rows.filter((row) => row.done).length;
+  const filters = [
+    { key: 'all', label: 'Tất cả học sinh', count: rows.length },
+    { key: 'done', label: 'Đã hoàn thành', count: completed },
+    { key: 'pending', label: 'Chưa hoàn thành', count: rows.length - completed },
+    { key: 'missing', label: 'Còn thiếu BTVN', count: rows.filter((row) => row.missing).length },
+  ];
   const query = search.trim().toLowerCase();
-  const visible = students.filter(
-    (student) =>
+  const visible = rows.filter(
+    ({ student, done, missing }) =>
       [student.name, student.email].some((value) => value.toLowerCase().includes(query)) &&
-      (filter === 'all' ||
-        (filter === 'missing' ? missing(student) : filter === 'done' ? done(student) : !done(student))),
+      (filter === 'all' || (filter === 'missing' ? missing : filter === 'done' ? done : !done)),
   );
   const sections = lessons.map((lesson) => ({
     ...lesson,
@@ -57,7 +85,17 @@ export function ClassProgress({ classId }: { classId: string }) {
           <RefreshCw size={15} /> {isFetching ? 'Đang cập nhật…' : 'Làm mới'}
         </button>
       </header>
-      <p>Hoàn thành khóa học khi học sinh đã đánh dấu đủ các buổi học và nộp đủ bài tập được giao.</p>
+      <div className="progress-filters">
+        {filters.map((item) => (
+          <button key={item.key} aria-pressed={filter === item.key} onClick={() => setFilter(item.key)}>
+            <strong>{item.count}</strong>
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <p>
+        Hoàn thành khi đã đánh dấu đủ buổi và nộp đủ bài. Bài chờ chấm được tính, bài cần làm lại phải nộp bản sửa.
+      </p>
       <div className="report-tools">
         <input
           type="search"
@@ -67,10 +105,11 @@ export function ClassProgress({ classId }: { classId: string }) {
           onChange={(event) => setSearch(event.target.value)}
         />
         <select aria-label="Lọc tiến độ" value={filter} onChange={(event) => setFilter(event.target.value)}>
-          <option value="all">Tất cả học sinh ({students.length})</option>
-          <option value="missing">Còn thiếu BTVN ({students.filter(missing).length})</option>
-          <option value="done">Đã hoàn thành ({students.filter(done).length})</option>
-          <option value="pending">Chưa hoàn thành ({students.length - students.filter(done).length})</option>
+          {filters.map((item) => (
+            <option key={item.key} value={item.key}>
+              {item.label} ({item.count})
+            </option>
+          ))}
         </select>
       </div>
       {!students.length ? (
@@ -80,7 +119,7 @@ export function ClassProgress({ classId }: { classId: string }) {
       ) : !visible.length ? (
         <p>Không tìm thấy học sinh phù hợp.</p>
       ) : (
-        visible.map((student) => (
+        visible.map(({ student, work: byTask, total, count, done, missing }) => (
           <details key={student._id}>
             <summary>
               <span>
@@ -93,21 +132,19 @@ export function ClassProgress({ classId }: { classId: string }) {
                   {student.completed.length}/{lessons.length}
                 </b>
               </span>
-              <span className={missing(student) ? 'report-missing' : ''}>
-                {homework.length ? (
+              <span className={missing ? 'report-missing' : ''}>
+                {total ? (
                   <>
                     BTVN{' '}
                     <b>
-                      {student.submissions.length}/{homework.length}
+                      {count}/{total}
                     </b>
                   </>
                 ) : (
                   'Chưa giao BTVN'
                 )}
               </span>
-              <b className={done(student) ? 'report-done' : ''}>
-                {done(student) ? 'Đã hoàn thành' : 'Chưa hoàn thành'}
-              </b>
+              <b className={done ? 'report-done' : ''}>{done ? 'Đã hoàn thành' : 'Chưa hoàn thành'}</b>
               <ChevronDown size={17} />
             </summary>
             <div className="report-detail">
@@ -125,21 +162,29 @@ export function ClassProgress({ classId }: { classId: string }) {
                       <span>Chưa đánh dấu</span>
                     )}
                   </div>
-                  {lesson.assignments.map((item) => {
-                    const work = student.submissions.find((entry) => entry.materialId === item._id);
-                    return (
-                      <div key={item._id}>
-                        <span>{item.title}</span>
-                        {work ? (
-                          <a href={`${api.defaults.baseURL}/materials/${item._id}/submissions/${work.id}/file`}>
-                            <Download size={14} /> Tải bài · {new Date(work.submittedAt).toLocaleString('vi-VN')}
-                          </a>
-                        ) : (
-                          <span className="report-missing">Chưa nộp</span>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {lesson.assignments
+                    .filter((item) => assigned(item, student))
+                    .map((item) => {
+                      const work = byTask.get(item._id);
+                      return (
+                        <div key={item._id}>
+                          <span>{item.title}</span>
+                          {work ? (
+                            <a href={`${api.defaults.baseURL}/materials/${item._id}/submissions/${work.id}/file`}>
+                              <Download size={14} /> Tải bài ·{' '}
+                              {work.review === 'redo'
+                                ? 'Cần làm lại'
+                                : work.score != null
+                                  ? `${work.score}/10`
+                                  : 'Chờ chấm'}{' '}
+                              · {new Date(work.submittedAt).toLocaleString('vi-VN')}
+                            </a>
+                          ) : (
+                            <span className="report-missing">Chưa nộp</span>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               ))}
             </div>

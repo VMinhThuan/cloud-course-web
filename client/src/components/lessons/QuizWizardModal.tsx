@@ -296,6 +296,9 @@ export function QuizWizardModal({
       applyCompletedJob(currentJob);
 
       if (data.batchError && onlyFailed) break;
+      if (currentJob.batches.some((b) => b.status === 'pending')) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
     }
 
     setAnalysisStage(5);

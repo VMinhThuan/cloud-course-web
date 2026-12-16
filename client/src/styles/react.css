@@ -173,6 +173,64 @@
 .drive-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 13px; }
 .drive-actions button { min-height: 34px; padding: 0 11px; border: 1px solid #CBE3DF; border-radius: 9px; background: #fff; color: var(--primary); font-size: 11px; transition: .2s ease; }
 .drive-actions button:hover { border-color: var(--primary); background: var(--primary-soft); transform: translateY(-1px); }
+
+/* Make the account action explicit: the old three-dot control looked like a menu
+   but logged the user out immediately when tapped. */
+.user-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  margin-left: auto;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--muted);
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.user-more svg { display: none; }
+.user-more::before { content: 'Đăng xuất'; }
+.user-more:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.learning-account button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #dbe7e2;
+  border-radius: 9px;
+  color: #64748b;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.learning-account button svg { display: none; }
+.learning-account button::after { content: 'Đăng xuất'; }
+.learning-account button:hover { color: #047857; border-color: #a7f3d0; background: #ecfdf5; }
+
+/* Course cards keep their CTA in normal flow so it cannot overlap the schedule
+   on tablets or narrow desktop windows. */
+.class-card-large { display: flex; flex-direction: column; min-height: 248px; }
+.class-card-large h3 { margin-top: 18px; }
+.class-card-large p { min-height: 18px; }
+.class-open { position: static; align-self: flex-start; margin-top: auto; padding-top: 18px; }
+
+@media (max-width: 1100px) {
+  .page-wrap { padding-left: 28px; padding-right: 28px; }
+  .class-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 700px) {
+  .page-wrap { padding-left: 18px; padding-right: 18px; }
+  .class-card-large { min-height: 0; }
+  .user-mini { align-items: flex-start; flex-wrap: wrap; }
+  .user-mini > div:nth-child(2) { min-width: 0; flex: 1; }
+  .user-more { width: 100%; margin: 8px 0 0; justify-content: center; }
+}
 .accordion { margin-top: 20px; padding-top: 15px; border-top: 1px solid #CDE2E8; }
 .accordion button { min-height: 30px; color: #426B7E; font-size: 12px; }
 .accordion button svg { transition: transform .2s ease; }

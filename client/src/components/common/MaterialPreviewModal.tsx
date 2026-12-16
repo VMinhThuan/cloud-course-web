@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { AlertTriangle, Download, ExternalLink, FileText, Loader2, RotateCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { api } from '../../services/api';
 import { parseDriveUrl } from '../../utils/drive';
 
@@ -19,7 +20,7 @@ type PreviewState =
   | { kind: 'drive'; embedUrl: string; externalUrl: string }
   | { kind: 'loading' }
   | { kind: 'blob'; blobUrl: string }
-  | { kind: 'pages'; pageCount: number }
+  | { kind: 'pages'; pageUrls: string[] }
   | { kind: 'error'; message: string; code?: string; externalUrl: string };
 
 async function readBlobError(error: unknown): Promise<{ message: string; code?: string }> {
@@ -40,6 +41,39 @@ async function readBlobError(error: unknown): Promise<{ message: string; code?: 
     if (data?.error) return { message: data.error, code: data.code };
   }
   return { message: 'Không thể tải bản xem trước tài liệu.' };
+}
+
+function isCloudinaryImagePdf(material: PreviewMaterialItem, targetUrl: string) {
+  return material.resourceType === 'image' || targetUrl.includes('/image/upload/');
+}
+
+async function fetchCloudinaryPageImages(
+  materialId: string,
+  knownCount: number,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const maxPages = knownCount > 0 ? Math.min(knownCount, 100) : 50;
+  const urls: string[] = [];
+
+  for (let page = 1; page <= maxPages; page += 1) {
+    if (signal.aborted) break;
+    try {
+      const response = await api.get<Blob>(`/materials/${materialId}/file?page=${page}`, {
+        responseType: 'blob',
+        signal,
+      });
+      const rawType = response.headers['content-type'];
+      const blob = new Blob([response.data], {
+        type: typeof rawType === 'string' ? rawType : 'image/jpeg',
+      });
+      urls.push(URL.createObjectURL(blob));
+    } catch {
+      // Stop probing when page N does not exist (e.g., 404/502)
+      break;
+    }
+  }
+
+  return urls;
 }
 
 /**
@@ -76,6 +110,7 @@ export function MaterialPreviewModal({
 
     let cancelled = false;
     let createdBlobUrl = '';
+    let createdPageUrls: string[] = [];
     const controller = new AbortController();
 
     setState({ kind: 'loading' });
@@ -97,14 +132,24 @@ export function MaterialPreviewModal({
         if (cancelled || axios.isCancel(error)) return;
         const parsed = await readBlobError(error);
         if (cancelled) return;
-        if (
-          parsed.code === 'CLOUDINARY_PDF_BLOCKED' &&
-          material.resourceType === 'image' &&
-          (material.pageCount || 0) > 0
-        ) {
-          setState({ kind: 'pages', pageCount: material.pageCount || 1 });
-          return;
+
+        if (isCloudinaryImagePdf(material, targetUrl)) {
+          const pageUrls = await fetchCloudinaryPageImages(
+            material.id,
+            material.pageCount || 0,
+            controller.signal,
+          );
+          if (cancelled) {
+            pageUrls.forEach((url) => URL.revokeObjectURL(url));
+            return;
+          }
+          if (pageUrls.length > 0) {
+            createdPageUrls = pageUrls;
+            setState({ kind: 'pages', pageUrls });
+            return;
+          }
         }
+
         setState({
           kind: 'error',
           message: parsed.message,
@@ -117,16 +162,16 @@ export function MaterialPreviewModal({
       cancelled = true;
       controller.abort();
       if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
+      createdPageUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [material, reloadTick]);
 
   if (!material) return null;
 
   const targetUrl = material.externalUrl || material.url || '';
-  const apiBase = api.defaults.baseURL || '/api';
   const downloadFilename = material.originalFilename || `${material.title || 'tai-lieu'}.pdf`;
 
-  const triggerDownload = () => {
+  const triggerDownload = async () => {
     if (state.kind === 'blob') {
       const anchor = document.createElement('a');
       anchor.href = state.blobUrl;
@@ -135,7 +180,20 @@ export function MaterialPreviewModal({
       return;
     }
     if (material.storageProvider === 'cloudinary') {
-      window.open(`${apiBase}/materials/${material.id}/file?download=1`, '_blank', 'noopener,noreferrer');
+      try {
+        const response = await api.get<Blob>(`/materials/${material.id}/file?download=1`, {
+          responseType: 'blob',
+        });
+        const url = URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = downloadFilename;
+        anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        const parsed = await readBlobError(error);
+        toast.error(parsed.message);
+      }
       return;
     }
     if (targetUrl) {
@@ -180,7 +238,7 @@ export function MaterialPreviewModal({
                 <ExternalLink size={14} /> Mở Drive
               </a>
             )}
-            <button type="button" className="secondary-btn" onClick={triggerDownload}>
+            <button type="button" className="secondary-btn" onClick={() => void triggerDownload()}>
               <Download size={14} /> Tải xuống
             </button>
             <button type="button" className="pdf-close-btn" onClick={onClose} aria-label="Đóng xem trước">
@@ -219,18 +277,18 @@ export function MaterialPreviewModal({
               <div className="pdf-pages-notice">
                 <AlertTriangle size={15} />
                 <span>
-                  Đang xem ở chế độ từng trang ảnh. Để tải file PDF gốc, giáo viên cần bật{' '}
+                  Đang hiển thị {state.pageUrls.length} trang PDF dạng ảnh. Để tải file PDF gốc, giáo viên cần bật{' '}
                   <strong>Allow delivery of PDF and ZIP files</strong> trong Cloudinary Console → Settings → Security.
                 </span>
               </div>
-              {Array.from({ length: state.pageCount }, (_, idx) => idx + 1).map((page) => (
-                <figure key={page} className="pdf-page-sheet">
+              {state.pageUrls.map((pageUrl, idx) => (
+                <figure key={pageUrl} className="pdf-page-sheet">
                   <img
-                    src={`${apiBase}/materials/${material.id}/file?page=${page}`}
-                    alt={`${material.title} - Trang ${page}`}
+                    src={pageUrl}
+                    alt={`${material.title} - Trang ${idx + 1}`}
                     loading="lazy"
                   />
-                  <figcaption>Trang {page}/{state.pageCount}</figcaption>
+                  <figcaption>Trang {idx + 1}/{state.pageUrls.length}</figcaption>
                 </figure>
               ))}
             </div>

@@ -347,7 +347,7 @@ export async function aiImportAssignment(req: Request, res: Response) {
       errorCode: err.code,
     }).catch(() => undefined);
 
-    res.status(err.statusCode).json({ error: err.message, code: err.code });
+    res.status(err.statusCode).json({ error: err.message, code: err.code, ...(err.detail ? { detail: err.detail } : {}) });
   }
 }
 

@@ -29,11 +29,13 @@ Trả về JSON hợp lệ theo schema được cung cấp. Không trả về Ma
 export class AiImportError extends Error {
   statusCode: number;
   code: string;
+  detail?: string;
 
-  constructor(message: string, statusCode = 400, code = 'AI_IMPORT_ERROR') {
+  constructor(message: string, statusCode = 400, code = 'AI_IMPORT_ERROR', detail?: string) {
     super(message);
     this.statusCode = statusCode;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -485,7 +487,7 @@ Quy tắc bắt buộc khi phân tích:
       response = await callGemini(true);
     } catch (firstErr: any) {
       const msg = String(firstErr?.message || '');
-      if (Number(firstErr?.status || 0) === 400 && /thinking/i.test(msg)) {
+      if (/thinking/i.test(msg)) {
         response = await callGemini(false);
       } else {
         throw firstErr;
@@ -495,33 +497,40 @@ Quy tắc bắt buộc khi phân tích:
     usageMetadata = response.usageMetadata || {};
   } catch (error: any) {
     if (error instanceof AiImportError) throw error;
-    const status = Number(error?.status || error?.statusCode || 0);
-    const message = String(error?.message || '');
-    if (status === 429 || /quota|rate limit|resource_exhausted/i.test(message)) {
+    const rawMsg = String(error?.message || error || '');
+    const safeDetail = rawMsg.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]').slice(0, 350);
+    const status = Number(error?.status || error?.statusCode || error?.error?.code || 0);
+    console.error('[AI_IMPORT_ERROR]', { model: env.geminiModel, status, detail: safeDetail });
+
+    if (status === 429 || /quota|rate limit|resource_exhausted|429/i.test(rawMsg)) {
       throw new AiImportError(
         'Gemini AI đã hết hạn mức (quota) hoặc đang bị giới hạn tốc độ (429). Vui lòng thử lại sau hoặc tạo bài tập thủ công.',
         429,
         'AI_QUOTA_EXCEEDED',
+        safeDetail,
       );
     }
-    if (status === 403 || status === 401 || /api key|permission/i.test(message)) {
+    if (status === 403 || status === 401 || /api key|permission_denied|unauthenticated|403|401/i.test(rawMsg)) {
       throw new AiImportError(
         'API Key Gemini không hợp lệ hoặc không có quyền truy cập model đã cấu hình.',
         403,
         'AI_FORBIDDEN',
+        safeDetail,
       );
     }
-    if (status === 404 || /model.*not found|not supported/i.test(message)) {
+    if (status === 404 || /model.*not found|not_found|not supported for generateContent|404/i.test(rawMsg)) {
       throw new AiImportError(
-        `Model "${env.geminiModel}" không khả dụng với API Key hiện tại. Hãy kiểm tra biến GEMINI_MODEL.`,
+        `Model "${env.geminiModel}" không khả dụng với API Key hiện tại. Hãy kiểm tra biến GEMINI_MODEL (ví dụ: gemini-2.5-flash).`,
         400,
         'AI_MODEL_UNAVAILABLE',
+        safeDetail,
       );
     }
     throw new AiImportError(
-      'Không thể phân tích đề bằng Gemini AI lúc này. Cô có thể thử lại hoặc tạo bài tập thủ công.',
+      `Không thể phân tích đề bằng Gemini AI lúc này (${safeDetail || 'AI_UPSTREAM_ERROR'}). Cô có thể thử lại hoặc tạo bài tập thủ công.`,
       502,
       'AI_UPSTREAM_ERROR',
+      safeDetail,
     );
   }
 

@@ -7,5 +7,5 @@ export function cloudinaryUploadSignature(req: Request, res: Response) {
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = `sinh-hoc-co-ngo-anh/materials/${req.user!.sub}`;
   const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${env.cloudinaryApiSecret}`).digest('hex');
-  res.json({ data: { cloudName: env.cloudinaryCloudName, apiKey: env.cloudinaryApiKey, timestamp, folder, signature, uploadUrl: `https://api.cloudinary.com/v1_1/${env.cloudinaryCloudName}/auto/upload`, maxFileSize: env.cloudinaryMaxFileSize } });
+  res.json({ data: { cloudName: env.cloudinaryCloudName, apiKey: env.cloudinaryApiKey, timestamp, folder, signature, resourceType: 'raw', uploadUrl: `https://api.cloudinary.com/v1_1/${env.cloudinaryCloudName}/raw/upload`, maxFileSize: env.cloudinaryMaxFileSize } });
 }

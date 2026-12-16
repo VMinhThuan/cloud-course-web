@@ -1,3 +1,4 @@
+import { HomeworkSubmission } from '../components/lessons/HomeworkSubmission';
 import {
   BookOpen,
   Check,
@@ -206,6 +207,8 @@ export function VideoPage() {
     }
     const next = !completed;
     const before = timeline;
+    const updateLesson = (item: TimelineLesson) =>
+      item._id === selected.id ? { ...item, progress: { isCompleted: next } } : item;
     setTimeline((current) =>
       current
         ? {
@@ -217,11 +220,10 @@ export function VideoPage() {
                 ? Math.round(((current.progress.completed + (next ? 1 : -1)) / current.progress.total) * 100)
                 : 0,
             },
+            ungrouped: current.ungrouped.map(updateLesson),
             chapters: current.chapters.map((chapter) => ({
               ...chapter,
-              lessons: chapter.lessons.map((item) =>
-                item._id === selected.id ? { ...item, progress: { isCompleted: next } } : item,
-              ),
+              lessons: chapter.lessons.map(updateLesson),
               completed:
                 chapter.completed +
                 (chapter.lessons.some((item) => item._id === selected.id) ? (next ? 1 : -1) : 0),
@@ -239,7 +241,7 @@ export function VideoPage() {
     }
   };
   const apiBase = api.defaults.baseURL || '/api';
-  const renderMaterial = (material: LessonMaterial, itemIndex: number) => {
+  const renderMaterial = (material: LessonMaterial) => {
     const downloadHref =
       material.storageProvider === 'cloudinary'
         ? `${apiBase}/materials/${material.id}/file?download=1`
@@ -332,7 +334,14 @@ export function VideoPage() {
                   }}
                 >
                   <Icon size={16} />
-                  <span>{item.title}</span>
+                  <span>
+                    {item.title}
+                    {key === 'homework' && item.submission && (
+                      <small className="work-complete">
+                        <CircleCheck size={13} /> Đã hoàn thành
+                      </small>
+                    )}
+                  </span>
                 </button>
               ))}
             </div>
@@ -491,7 +500,23 @@ export function VideoPage() {
               </div>
             ) : tab === 'homework' ? (
               <div className="resource-list">
-                {homework.map(renderMaterial)}
+                {homework.map((item) => (
+                  <div key={item.id} className="homework-item">
+                    {renderMaterial(item)}
+                    {user?.role === 'student' && (
+                      <HomeworkSubmission
+                        item={item}
+                        onSaved={(submission) =>
+                          setMaterials((current) =>
+                            current.map((material) =>
+                              material.id === item.id ? { ...material, submission } : material,
+                            ),
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                ))}
                 {!homework.length && (
                   <div className="learning-empty-inline">Bài học này chưa có bài tập về nhà.</div>
                 )}

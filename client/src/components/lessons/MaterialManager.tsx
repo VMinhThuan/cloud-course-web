@@ -1,3 +1,4 @@
+import { StudentSubmissions } from './HomeworkSubmission';
 import { CloudUpload, Download, Eye, FileText, FolderOpen, Link2, Loader2, Pencil, Plus, Trash2, UploadCloud, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -14,6 +15,7 @@ type Material = {
   url: string;
   externalUrl?: string;
   storageProvider: Provider;
+  type?: string;
   category: Category;
   resourceType?: string;
   pageCount?: number;
@@ -256,34 +258,37 @@ export function MaterialManager({ lessonId }: { lessonId: string }) {
               ? `${apiBase}/materials/${item._id}/file?download=1`
               : item.url || item.externalUrl;
           return (
-            <article className="material-item" key={item._id}>
-              <span className="material-item-icon"><FileText size={16} /></span>
-              <div>
-                <strong>{item.title}</strong>
-                <small>
-                  <em>{labels[item.category]}</em> · {item.storageProvider === 'cloudinary' ? 'Cloudinary' : 'Google Drive'}
-                  {item.fileSize ? ` · ${(item.fileSize / 1024 / 1024).toFixed(1)}MB` : ''}
-                </small>
-              </div>
-              <button
-                type="button"
-                className="material-preview-btn"
-                onClick={() => setPreviewItem(toPreviewItem(item))}
-              >
-                <Eye size={14} /> Xem PDF
-              </button>
-              <a
-                href={downloadHref}
-                target="_blank"
-                rel="noreferrer"
-                title="Tải xuống / mở tab mới"
-                aria-label={`Tải ${item.title}`}
-              >
-                <Download size={14} />
-              </a>
-              <button type="button" onClick={() => void edit(item)} aria-label="Sửa"><Pencil size={14} /></button>
-              <button type="button" onClick={() => void remove(item._id)} aria-label="Xóa"><Trash2 size={15} /></button>
-            </article>
+            <div key={item._id}>
+              <article className="material-item">
+                <span className="material-item-icon"><FileText size={16} /></span>
+                <div>
+                  <strong>{item.title}</strong>
+                  <small>
+                    <em>{labels[item.category]}</em> · {item.storageProvider === 'cloudinary' ? 'Cloudinary' : 'Google Drive'}
+                    {item.fileSize ? ` · ${(item.fileSize / 1024 / 1024).toFixed(1)}MB` : ''}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="material-preview-btn"
+                  onClick={() => setPreviewItem(toPreviewItem(item))}
+                >
+                  <Eye size={14} /> Xem PDF
+                </button>
+                <a
+                  href={downloadHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Tải xuống / mở tab mới"
+                  aria-label={`Tải ${item.title}`}
+                >
+                  <Download size={14} />
+                </a>
+                <button type="button" onClick={() => void edit(item)} aria-label="Sửa"><Pencil size={14} /></button>
+                <button type="button" onClick={() => void remove(item._id)} aria-label="Xóa"><Trash2 size={15} /></button>
+              </article>
+              {(item.category === 'homework' || item.type === 'homework') && <StudentSubmissions materialId={item._id}/>}
+            </div>
           );
         })}
         {!visible.length && (

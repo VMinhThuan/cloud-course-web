@@ -30,7 +30,7 @@ const chapter = await teacher.agent.post(`/api/classes/${classId}/chapters`).set
 await teacher.agent.patch(`/api/lessons/${lessonId}`).set('x-csrf-token', teacher.token).send({ chapterId: chapter.body.data._id }).expect(200);
 const createdVideo = await teacher.agent.post(`/api/lessons/${lessonId}/videos`).set('x-csrf-token', teacher.token).send({ title: `Video ${unique}`, originalUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view', driveFileId: '1AbCdEfGhIjKlMnOpQrStUvWxYz' }).expect(201);
 const videoId = createdVideo.body.data._id;
-await teacher.agent.post(`/api/lessons/${lessonId}/materials`).set('x-csrf-token', teacher.token).send({ title: `Tài liệu ${unique}`, url: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view', type: 'homework' }).expect(201);
+const assignment = await teacher.agent.post(`/api/lessons/${lessonId}/materials`).set('x-csrf-token', teacher.token).send({ title: `Tài liệu ${unique}`, url: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view', type: 'homework' }).expect(201);
 const student = await authenticatedAgent(studentEmail, 'StudentDev123!');
 const coursesAB = await student.agent.get('/api/classes').expect(200);
 assert.equal(coursesAB.body.data.length, 2, 'student should see multiple assigned courses');
@@ -49,17 +49,77 @@ const visible = await student.agent.get('/api/lessons').expect(200);
 assert.ok(visible.body.data.some((item: { _id: string }) => item._id === lessonId), 'enrolled student should see published lesson');
 await student.agent.get(`/api/lessons/${lessonId}/videos`).expect(200);
 await student.agent.get(`/api/lessons/${lessonId}/materials`).expect(200);
+const materialPath = `/api/lessons/${lessonId}/materials`;
+const addMaterial = async (category: string) => (await teacher.agent.post(materialPath)
+  .set('x-csrf-token', teacher.token).send({ title: 'Bài bổ sung', category, url: 'https://example.com/file.pdf' })
+  .expect(201)).body.data._id;
+const firstId = assignment.body.data._id;
+const secondId = await addMaterial('homework');
+const documentId = await addMaterial('reference');
+const upload = (id: string, text: string) => student.agent.put(`/api/materials/${id}/submission`)
+  .query({ filename: 'Bài làm.pdf' }).set('x-csrf-token', student.token)
+  .type('application/octet-stream').send(Buffer.from(text));
+await upload(documentId, '%PDF-1.4').expect(404);
+await upload(firstId, 'not a PDF').expect(400);
+const submitted = await upload(secondId, '%PDF-1.4').expect(200);
+const fileId = submitted.body.data._id;
+const filePath = `/api/materials/${secondId}/submissions/${fileId}/file`;
+const readWork = async (account: typeof student) => {
+  const result = await account.agent.get(materialPath).expect(200);
+  return result.body.data.filter((item: {submission?: unknown}) => item.submission);
+};
+const work = await readWork(student);
+assert.equal(work.length, 1);
+assert.equal(work[0]._id, secondId);
+assert.equal(work[0].submission.content, undefined);
+await student.agent.get(`/api/materials/${firstId}/submissions/${fileId}/file`).expect(404);
+await student.agent.get(`/api/materials/${secondId}/submissions`).expect(403);
+const otherEmail = `second-${unique}@lumiclass.dev`;
+await teacher.agent.post('/api/students').set('x-csrf-token', teacher.token)
+  .send({ name: 'Second Student', email: otherEmail, password: 'StudentDev123!', classIds: [classId] }).expect(201);
+const other = await authenticatedAgent(otherEmail, 'StudentDev123!');
+assert.equal((await readWork(other)).length, 0);
+await other.agent.get(filePath).expect(404);
+assert.equal((await upload(secondId, '%PDF-1.5').expect(200)).body.data._id, fileId);
+await upload(secondId, 'invalid replacement').expect(400);
+const roster = await teacher.agent.get(`/api/materials/${secondId}/submissions`).expect(200);
+assert.equal(roster.body.data.length, 1);
+assert.equal(roster.body.data[0].studentId.email, studentEmail);
+assert.equal(roster.body.data[0].content, undefined);
+for (const account of [teacher, student]) {
+  assert.deepEqual((await account.agent.get(filePath).expect(200)).body, Buffer.from('%PDF-1.5'));
+}
+const reportPath = `/api/classes/${classId}/progress`;
+await student.agent.get(reportPath).expect(403);
+const readReport = async () => (await teacher.agent.get(reportPath).expect(200)).body.data;
+const beforeCompletion = await readReport();
+assert.equal(beforeCompletion.lessons.length, 1);
+assert.equal(beforeCompletion.homework.length, 2);
+assert.equal(beforeCompletion.students.length, 2);
+const rowFor = (report: typeof beforeCompletion, email: string) =>
+  report.students.find((row: { email: string }) => row.email === email);
+assert.equal(rowFor(beforeCompletion, studentEmail).submissions[0].materialId, secondId);
+assert.equal(rowFor(beforeCompletion, studentEmail).completed.length, 0);
+assert.equal(rowFor(beforeCompletion, otherEmail).submissions.length, 0);
 const timeline = await student.agent.get(`/api/classes/${classId}/timeline`).expect(200);
 assert.equal(timeline.body.data.chapters[0].lessons[0]._id, lessonId, 'student timeline should include enrolled lesson');
 await student.agent.patch(`/api/lessons/${lessonId}/progress`).set('x-csrf-token', student.token).send({ completed: true }).expect(200);
 assert.equal((await student.agent.get(`/api/classes/${classId}/timeline`).expect(200)).body.data.progress.percentage, 100, 'lesson progress should be persisted');
+assert.deepEqual(rowFor(await readReport(), studentEmail).completed, [lessonId]);
 await student.agent.post(`/api/videos/${videoId}/open`).set('x-csrf-token', student.token).expect(200);
 const VideoHistory = (await import('./models/VideoHistory.js')).VideoHistory;
 assert.ok(await VideoHistory.exists({ studentId, videoId }), 'opening a video should create history');
 await teacher.agent.post(`/api/lessons/${lessonId}/toggle-hidden`).set('x-csrf-token', teacher.token).expect(200);
+await upload(secondId, '%PDF-1.6').expect(404);
+await student.agent.get(filePath).expect(404);
+const hiddenReport = await readReport();
+assert.equal(hiddenReport.lessons.length, 0);
+assert.equal(hiddenReport.homework.length, 0);
+assert.equal(rowFor(hiddenReport, studentEmail).submissions.length, 0);
 const hidden = await student.agent.get('/api/lessons').expect(200);
 assert.ok(!hidden.body.data.some((item: { _id: string }) => item._id === lessonId), 'hidden lesson should disappear for student');
 for (const enrolledClassId of [classId, classBId, classCId]) await teacher.agent.delete(`/api/students/${studentId}/enrollments`).set('x-csrf-token', teacher.token).send({ classroomId: enrolledClassId }).expect(200);
+assert.equal(rowFor(await readReport(), studentEmail), undefined);
 const noCourses = await student.agent.get('/api/classes').expect(200);
 assert.equal(noCourses.body.data.length, 0, 'student can have all course access revoked');
 await teacher.agent.patch(`/api/students/${studentId}/status`).set('x-csrf-token', teacher.token).expect(200);

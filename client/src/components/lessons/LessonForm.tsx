@@ -19,7 +19,19 @@ const sections = [{ icon: Play, title: 'Video bài giảng', text: 'Nhiều vide
 export function LessonForm() {
   const { lessonId } = useParams(); const navigate = useNavigate(); const { lessons, classes, upsertLesson } = useAppStore(); const existing = lessons.find((item) => item.id === lessonId); const [activeId, setActiveId] = useState(existing?.id || ''); const [saving, setSaving] = useState(false); const [chapters, setChapters] = useState<Array<{ _id: string; title: string }>>([]); const [newChapterTitle, setNewChapterTitle] = useState('');
   const defaults: FormData = existing ? { classId: existing.classId, chapterId: existing.chapterId || '', title: existing.title, date: existing.date, description: existing.description } : { classId: classes[0]?.id || '', chapterId: '', title: '', date: '', description: '' };
-  const { register, handleSubmit, getValues, trigger, watch, setValue, formState: { errors } } = useForm<FormData>({ resolver: zodResolver(schema), defaultValues: defaults }); const selectedClassId = watch('classId');
+  const { register, reset, handleSubmit, getValues, trigger, watch, setValue, formState: { errors } } = useForm<FormData>({ resolver: zodResolver(schema), defaultValues: defaults }); const selectedClassId = watch('classId');
+  // A direct link can mount the editor before the lesson list has loaded.
+  useEffect(() => {
+    if (!existing || existing.id === activeId) return;
+    setActiveId(existing.id);
+    reset({
+      classId: existing.classId,
+      chapterId: existing.chapterId || '',
+      title: existing.title,
+      date: existing.date,
+      description: existing.description,
+    });
+  }, [existing, activeId, reset]);
   useEffect(() => { if (!selectedClassId) return; void api.get(`/classes/${selectedClassId}/timeline`).then(({ data }) => setChapters((data.data.chapters || []) as Array<{ _id: string; title: string }>)).catch(() => setChapters([])); }, [selectedClassId]);
   const saveChapter = async () => { if (!newChapterTitle.trim() || !selectedClassId) return; try { await primeCsrf(); const { data } = await api.post(`/classes/${selectedClassId}/chapters`, { title: newChapterTitle.trim(), order: chapters.length }); setChapters((current) => [...current, data.data]); setValue('chapterId', data.data._id); setNewChapterTitle(''); toast.success('Đã tạo chương mới.'); } catch { toast.error('Không thể tạo chương.'); } };
   const createChapter = () => { const title = window.prompt('Tên chương mới'); if (title) { setNewChapterTitle(title); window.setTimeout(() => void saveChapter(), 0); } };

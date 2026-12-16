@@ -647,6 +647,14 @@ function mapGeminiSdkError(error: any): AiImportError {
       safeDetail,
     );
   }
+  if (status === 503 || /unavailable|high demand|overloaded|503/i.test(rawMsg)) {
+    return new AiImportError(
+      'Model Gemini hiện đang quá tải tạm thời (503). Vui lòng thử lại batch bị lỗi sau vài giây.',
+      503,
+      'AI_SERVICE_UNAVAILABLE',
+      safeDetail,
+    );
+  }
   if (status === 403 || status === 401 || /api key|permission_denied|unauthenticated|403|401/i.test(rawMsg)) {
     return new AiImportError(
       'API Key Gemini không hợp lệ hoặc không có quyền truy cập model đã cấu hình.',
@@ -728,7 +736,8 @@ ${options.textChunk}`;
   }
 
   const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
-  const callOnce = (useThinkingZero: boolean) => {
+  const totalBudgetMs = Math.min(env.aiTimeoutMs, 48000);
+  const callOnce = (useThinkingZero: boolean, attemptTimeoutMs: number) => {
     const config: Record<string, unknown> = {
       systemInstruction: SYSTEM_PROMPT,
       responseMimeType: 'application/json',
@@ -745,7 +754,7 @@ ${options.textChunk}`;
         config: config as any,
       }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new AiImportError('Quá thời gian chờ phản hồi từ Gemini AI.', 504, 'AI_TIMEOUT')), env.aiTimeoutMs),
+        setTimeout(() => reject(new AiImportError('Quá thời gian chờ phản hồi từ Gemini AI.', 504, 'AI_TIMEOUT')), attemptTimeoutMs),
       ),
     ]);
   };
@@ -754,12 +763,17 @@ ${options.textChunk}`;
   let response: any = null;
 
   for (let attempt = 0; attempt <= env.aiMaxRetries; attempt += 1) {
+    const elapsed = Date.now() - startedAt;
+    const remaining = totalBudgetMs - elapsed;
+    if (remaining < 4000) break;
+    const attemptTimeout = Math.min(24000, remaining);
+
     try {
       try {
-        response = await callOnce(true);
+        response = await callOnce(true, attemptTimeout);
       } catch (firstErr: any) {
         if (/thinking/i.test(String(firstErr?.message || ''))) {
-          response = await callOnce(false);
+          response = await callOnce(false, attemptTimeout);
         } else {
           throw firstErr;
         }
@@ -771,8 +785,10 @@ ${options.textChunk}`;
       const nonRetryable = ['AI_FORBIDDEN', 'AI_MODEL_UNAVAILABLE', 'AI_NOT_CONFIGURED', 'AI_DISABLED'].includes(
         lastError.code,
       );
-      if (nonRetryable || attempt >= env.aiMaxRetries) break;
       const backoffMs = 1000 * 2 ** attempt;
+      if (nonRetryable || attempt >= env.aiMaxRetries || Date.now() - startedAt + backoffMs + 4000 >= totalBudgetMs) {
+        break;
+      }
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }

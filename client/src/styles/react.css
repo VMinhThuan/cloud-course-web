@@ -94,6 +94,24 @@
   .auth-card > p { margin-bottom: 28px; }
 }
 .drive-card { background: #F1F9FC; border: 1px solid #CDE8F1; border-radius: 24px; padding: 24px; box-shadow: 0 12px 28px rgba(52, 111, 132, .06); }
+.back-link { color: var(--primary); text-decoration: none; }
+.player-copy-heading { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+.content-count { flex: 0 0 auto; color: #B9C3DF; font-size: 11px; }
+.lesson-content-tabs { display: flex; gap: 8px; margin-top: 20px; border-bottom: 1px solid var(--border); }
+.lesson-content-tabs button { min-height: 44px; padding: 0 14px; color: var(--muted); font-size: 13px; font-weight: 700; border-bottom: 2px solid transparent; }
+.lesson-content-tabs button span { margin-left: 5px; color: var(--faint); font-size: 11px; }
+.lesson-content-tabs button.is-active { color: var(--primary); border-color: var(--primary); }
+.content-list { display: grid; gap: 8px; margin-top: 12px; }
+.content-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 62px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: #fff; text-align: left; transition: .2s ease; text-decoration: none; color: var(--ink); }
+.content-row:hover, .content-row.is-selected { border-color: #A8D8C4; background: var(--primary-soft); }
+.content-index { width: 22px; color: var(--faint); font-size: 11px; text-align: center; }
+.content-icon { width: 32px; height: 32px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 9px; color: var(--primary); background: var(--primary-soft); }
+.content-name { min-width: 0; flex: 1; }
+.content-name strong, .content-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content-name strong { font-size: 12px; }
+.content-name small { margin-top: 4px; color: var(--faint); font-size: 10px; }
+.content-arrow { color: var(--primary); font-size: 16px; }
+.content-loading { padding: 24px 0; color: var(--muted); font-size: 12px; }
 .form-layout { grid-template-columns: minmax(0, 1fr) 480px; }
 .drive-title { gap: 13px; margin-bottom: 18px; }
 .drive-icon { width: 48px; height: 48px; border: 1px solid #E0EFF3; border-radius: 15px; box-shadow: 0 5px 12px rgba(44, 96, 117, .06); }

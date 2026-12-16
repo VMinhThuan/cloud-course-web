@@ -147,9 +147,13 @@ export function StudentQuizModal({
         setRemainingSeconds(payload.remainingSeconds);
       } catch (error) {
         if (!cancelled) {
-          const msg = axios.isAxiosError(error)
-            ? error.response?.data?.error || 'Không thể mở bài tập.'
-            : 'Không thể mở bài tập.';
+          const raw = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+          const msg =
+            typeof raw === 'string' && raw.trim()
+              ? raw
+              : raw && typeof raw === 'object' && 'message' in raw
+                ? String((raw as { message: unknown }).message)
+                : 'Không thể mở bài tập.';
           setLoadError(msg);
         }
       } finally {
@@ -200,9 +204,13 @@ export function StudentQuizModal({
         onSubmitted();
         toast.success(isAuto ? 'Hết thời gian — đã tự động nộp bài.' : 'Đã nộp bài thành công.');
       } catch (error) {
-        const msg = axios.isAxiosError(error)
-          ? error.response?.data?.error || 'Không thể nộp bài.'
-          : 'Không thể nộp bài.';
+        const raw = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+        const msg =
+          typeof raw === 'string' && raw.trim()
+            ? raw
+            : raw && typeof raw === 'object' && 'message' in raw
+              ? String((raw as { message: unknown }).message)
+              : 'Không thể nộp bài.';
         toast.error(msg);
       } finally {
         setSubmitting(false);

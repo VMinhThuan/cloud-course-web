@@ -45,6 +45,23 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   SHORT_ANSWER: 'Trả lời ngắn',
 };
 
+function extractApiError(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const raw = error.response?.data?.error;
+    if (typeof raw === 'string' && raw.trim()) return raw;
+    if (raw && typeof raw === 'object' && 'message' in raw && typeof (raw as { message?: unknown }).message === 'string') {
+      return (raw as { message: string }).message;
+    }
+    if (error.response?.status === 504) {
+      return 'Máy chủ xử lý quá thời gian (504). File đề dài có thể vượt giới hạn thời gian của Vercel; hãy thử lại hoặc tách file PDF thành 2–3 trang mỗi lần.';
+    }
+    if (typeof error.response?.data?.message === 'string' && error.response.data.message.trim()) {
+      return error.response.data.message;
+    }
+  }
+  return fallback;
+}
+
 function createEmptyQuestion(order: number, type: QuestionType = 'SINGLE_CHOICE'): QuizQuestion {
   const id = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   return {
@@ -228,10 +245,7 @@ export function QuizWizardModal({
       setStep(3);
       toast.success(`Đã nhận diện ${payload.totalQuestions || 0} câu hỏi từ đề.`);
     } catch (error) {
-      const message = axios.isAxiosError(error)
-        ? error.response?.data?.error || 'Không thể phân tích đề bằng AI.'
-        : 'Không thể phân tích đề bằng AI.';
-      setAnalysisError(message);
+      setAnalysisError(extractApiError(error, 'Không thể phân tích đề bằng AI.'));
     } finally {
       window.clearInterval(stageTimer);
     }
@@ -328,10 +342,7 @@ export function QuizWizardModal({
       );
       onSaved(response.data.data as Assignment);
     } catch (error) {
-      const message = axios.isAxiosError(error)
-        ? error.response?.data?.error || 'Không thể lưu bài tập.'
-        : 'Không thể lưu bài tập.';
-      toast.error(message);
+      toast.error(extractApiError(error, 'Không thể lưu bài tập.'));
     } finally {
       setSaving(false);
     }

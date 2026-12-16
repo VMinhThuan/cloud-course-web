@@ -94,6 +94,7 @@
   .auth-card > p { margin-bottom: 28px; }
 }
 .drive-card { background: #F1F9FC; border: 1px solid #CDE8F1; border-radius: 24px; padding: 24px; box-shadow: 0 12px 28px rgba(52, 111, 132, .06); }
+.form-layout { grid-template-columns: minmax(0, 1fr) 430px; }
 .drive-title { gap: 13px; margin-bottom: 18px; }
 .drive-icon { width: 48px; height: 48px; border: 1px solid #E0EFF3; border-radius: 15px; box-shadow: 0 5px 12px rgba(44, 96, 117, .06); }
 .drive-icon svg { width: 27px; }
@@ -110,7 +111,7 @@
 .paste-btn svg { width: 15px; height: 15px; }
 .drive-note { display: flex; align-items: center; gap: 5px; min-height: 20px; margin: 10px 0 0; font-size: 11px; }
 .drive-note.valid { color: #13845F; font-weight: 600; }
-.preview-box { margin-top: 14px; border: 1px solid #C7DCE4; border-radius: 16px; background: #DCEBF0; box-shadow: 0 7px 16px rgba(42, 78, 92, .08); }
+.preview-box { width: 100%; min-height: 240px; margin-top: 14px; border: 1px solid #C7DCE4; border-radius: 16px; background: #DCEBF0; box-shadow: 0 7px 16px rgba(42, 78, 92, .08); }
 .preview-box iframe { display: block; }
 .preview-empty { color: #688695; }
 .drive-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 13px; }
@@ -120,4 +121,6 @@
 .accordion button { min-height: 30px; color: #426B7E; font-size: 12px; }
 .accordion button svg { transition: transform .2s ease; }
 .accordion-content { padding: 12px 2px 0; color: #668494; }
-@media (max-width: 700px) { .drive-card { border-radius: 20px; padding: 18px; }.drive-card h2 { font-size: 17px; }.drive-card .hint { margin-bottom: 17px; }.drive-input-wrap input { font-size: 11px; }.paste-btn { min-width: 79px; padding: 0 9px; }.preview-box { border-radius: 14px; }.drive-actions button { flex: 1 1 auto; justify-content: center; } }
+@media (max-width: 1100px) { .form-layout { grid-template-columns: minmax(0, 1fr) 390px; } }
+@media (max-width: 1000px) { .form-layout { grid-template-columns: 1fr; }.drive-card { order: -1; } }
+@media (max-width: 700px) { .drive-card { border-radius: 20px; padding: 18px; }.drive-card h2 { font-size: 17px; }.drive-card .hint { margin-bottom: 17px; }.drive-input-wrap input { font-size: 11px; }.paste-btn { min-width: 79px; padding: 0 9px; }.preview-box { min-height: 0; border-radius: 14px; }.drive-actions button { flex: 1 1 auto; justify-content: center; } }
